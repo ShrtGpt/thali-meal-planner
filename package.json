@@ -1,0 +1,10 @@
+{
+  "name": "thali-meal-planner",
+  "version": "0.1.0",
+  "description": "Mobile-first Indian thali meal planner: diet, fridge and protein-aware daily meals.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "npx --yes serve@14 -l 8765 ."
+  }
+}

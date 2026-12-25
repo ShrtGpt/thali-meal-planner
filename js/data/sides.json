@@ -1,0 +1,22 @@
+[
+  {"id":"side_001","name":"Hung curd","serving":"100 g","diet":"veg","mealType":["breakfast","lunch","dinner"],"proteinGrams":10,"ingredients":["hung curd","curd"],"group":"curd"},
+  {"id":"side_002","name":"Bowl of curd","serving":"150 g","diet":"veg","mealType":["lunch","dinner"],"proteinGrams":5,"ingredients":["curd"],"group":"curd"},
+  {"id":"side_003","name":"Masala chaas","serving":"1 glass","diet":"veg","mealType":["lunch","dinner"],"proteinGrams":3,"ingredients":["curd"],"group":"curd"},
+  {"id":"side_004","name":"Katori of dal tadka","serving":"1 katori","diet":"vegan","mealType":["lunch","dinner"],"proteinGrams":7,"ingredients":["toor dal"],"group":"dal"},
+  {"id":"side_005","name":"Katori of moong dal","serving":"1 katori","diet":"vegan","mealType":["lunch","dinner"],"proteinGrams":7,"ingredients":["moong dal"],"group":"dal"},
+  {"id":"side_006","name":"Sprouts salad","serving":"1 bowl","diet":"vegan","mealType":["breakfast","lunch","dinner"],"proteinGrams":7,"ingredients":["moong sprouts","onion","tomato","lemon"],"group":"sprouts"},
+  {"id":"side_007","name":"Chana chaat","serving":"1 bowl","diet":"vegan","mealType":["lunch","dinner"],"proteinGrams":7,"ingredients":["chickpeas","onion","tomato"],"group":"chana"},
+  {"id":"side_008","name":"Roasted chana","serving":"30 g","diet":"vegan","mealType":["breakfast","lunch"],"proteinGrams":6,"ingredients":["roasted chana"],"group":"chana"},
+  {"id":"side_009","name":"Roasted soya chunks","serving":"25 g dry","diet":"vegan","mealType":["breakfast","lunch","dinner"],"proteinGrams":13,"ingredients":["soya chunks"],"group":"soya"},
+  {"id":"side_010","name":"Tofu tikka","serving":"75 g","diet":"vegan","mealType":["lunch","dinner"],"proteinGrams":10,"ingredients":["tofu"],"group":"soya"},
+  {"id":"side_011","name":"Soy curd","serving":"150 g","diet":"vegan","mealType":["lunch","dinner"],"proteinGrams":5,"ingredients":["soy curd"],"group":"curd"},
+  {"id":"side_012","name":"Glass of soy milk","serving":"250 ml","diet":"vegan","mealType":["breakfast"],"proteinGrams":7,"ingredients":["soy milk"],"group":"milk"},
+  {"id":"side_013","name":"Sattu sharbat","serving":"1 glass","diet":"vegan","mealType":["breakfast","lunch"],"proteinGrams":7,"ingredients":["sattu"],"group":"drink"},
+  {"id":"side_014","name":"Peanut chutney","serving":"2 tbsp","diet":"vegan","mealType":["breakfast"],"proteinGrams":4,"ingredients":["peanuts"],"group":"chutney"},
+  {"id":"side_015","name":"Paneer cubes","serving":"50 g","diet":"veg","mealType":["breakfast","lunch","dinner"],"proteinGrams":9,"ingredients":["paneer"],"group":"paneer"},
+  {"id":"side_016","name":"Glass of milk","serving":"250 ml","diet":"veg","mealType":["breakfast"],"proteinGrams":8,"ingredients":["milk"],"group":"milk"},
+  {"id":"side_017","name":"Boiled egg","serving":"1 egg","diet":"eggetarian","mealType":["breakfast","lunch","dinner"],"proteinGrams":6,"ingredients":["egg"],"group":"egg"},
+  {"id":"side_018","name":"Two boiled eggs","serving":"2 eggs","diet":"eggetarian","mealType":["breakfast","lunch","dinner"],"proteinGrams":12,"ingredients":["egg"],"group":"egg"},
+  {"id":"side_019","name":"Chicken tikka","serving":"4 pieces","diet":"non-veg","mealType":["lunch","dinner"],"proteinGrams":18,"ingredients":["chicken"],"group":"meat"},
+  {"id":"side_020","name":"Tandoori fish tikka","serving":"4 pieces","diet":"non-veg","mealType":["lunch","dinner"],"proteinGrams":17,"ingredients":["fish"],"group":"meat"}
+]

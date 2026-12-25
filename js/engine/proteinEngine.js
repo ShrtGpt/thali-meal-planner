@@ -1,0 +1,183 @@
+/**
+ * proteinEngine.js
+ * Pure protein tracking and gap closing.
+ * - proteinStatus(): totals, gap and a 0–100% progress value for the ring.
+ * - closeGap(): swaps the lowest-protein meals for higher-protein ones, then adds
+ *   protein sides, always inside the active diet filter.
+ * No DOM access and inputs are never mutated: each call returns a new plan.
+ *
+ * A meal may carry `sides`: an array of side objects from sides.json.
+ * Daily protein counts mains and sides.
+ */
+
+import { MEAL_TYPES, filterRecipes, allowsDiet, matchFridge } from './filterEngine.js';
+import { scoreRecipe } from './scoringEngine.js';
+
+/** Protein of one meal: its main recipe plus any sides. */
+export function mealProtein(meal) {
+  if (!meal) return 0;
+  return meal.recipe.proteinGrams + (meal.sides || []).reduce((a, s) => a + s.proteinGrams, 0);
+}
+
+/** Daily Protein = breakfast + lunch + dinner (sides included). */
+export function dailyProtein(plan) {
+  return MEAL_TYPES.reduce((total, t) => total + mealProtein(plan[t]), 0);
+}
+
+/**
+ * Progress against the target slider value.
+ * gap = target − total (negative when over target); percent is clamped to 0–100.
+ */
+export function proteinStatus(plan, target) {
+  const total = dailyProtein(plan);
+  const gap = target - total;
+  const percent = target > 0 ? Math.min(100, Math.max(0, Math.round((total / target) * 100))) : 100;
+  return {
+    total,
+    target,
+    gap,
+    shortfall: Math.max(0, gap),
+    surplus: Math.max(0, -gap),
+    percent,
+    met: gap <= 0
+  };
+}
+
+/**
+ * Best higher-protein replacement for one meal, or null.
+ * Tries with the fridge filter first, then without it. Diet, meal type and cook mode
+ * are always kept. Among candidates that close the remaining gap, the best-scored one
+ * wins; if none closes it, the best-scored of the highest-protein candidates wins.
+ */
+function bestProteinSwap(recipes, prefs, plan, mealType, shortfall, recentIds, rng) {
+  const current = plan[mealType].recipe;
+  const dayMeals = MEAL_TYPES.filter((t) => t !== mealType && plan[t]).map((t) => plan[t].recipe);
+  const excludeIds = [current.id, ...dayMeals.map((r) => r.id)];
+  const fridgeTiers = prefs.fridgeIngredients?.length ? [prefs.fridgeIngredients, []] : [[]];
+
+  for (const fridgeIngredients of fridgeTiers) {
+    const { recipes: pool, relaxed } = filterRecipes(recipes, {
+      diet: prefs.diet,
+      mealType,
+      cookMode: prefs.cookMode,
+      fridgeIngredients,
+      excludeIds
+    });
+    if (relaxed.includes('mealType') || relaxed.includes('cookMode')) continue;
+
+    const better = pool.filter((r) => r.proteinGrams > current.proteinGrams);
+    if (!better.length) continue;
+
+    const closing = better.filter((r) => r.proteinGrams - current.proteinGrams >= shortfall);
+    const maxP = Math.max(...better.map((r) => r.proteinGrams));
+    const shortlist = closing.length ? closing : better.filter((r) => r.proteinGrams === maxP);
+
+    const best = shortlist
+      .map((r) => scoreRecipe(r, { ...prefs, dayMeals, recentIds }, rng))
+      .sort((a, b) => b.score - a.score)[0];
+    return {
+      mealType,
+      ...best,
+      relaxed,
+      sides: plan[mealType].sides || [],
+      swappedForProtein: true
+    };
+  }
+  return null;
+}
+
+/**
+ * Side that best fits the remaining gap for one meal, or null.
+ * Prefers the smallest side that closes the gap, otherwise the largest one, with a
+ * bonus for sides that use a fridge item. Never repeats a side in the day, and never
+ * puts two sides of the same group (e.g. two curds) on one meal.
+ */
+function pickSide(sides, prefs, meal, mealType, shortfall, usedIds, rng) {
+  const onMeal = meal.sides || [];
+  const candidates = sides.filter((s) =>
+    allowsDiet(prefs.diet, s.diet) &&
+    s.mealType.includes(mealType) &&
+    !usedIds.includes(s.id) &&
+    !onMeal.some((x) => x.group === s.group)
+  );
+  if (!candidates.length) return null;
+  const value = (s) =>
+    (s.proteinGrams >= shortfall ? 100 - (s.proteinGrams - shortfall) : s.proteinGrams) +
+    (matchFridge(s, prefs.fridgeIngredients || []).length ? 5 : 0) +
+    rng();
+  return candidates
+    .map((s) => ({ s, v: value(s) }))
+    .sort((a, b) => b.v - a.v)[0].s;
+}
+
+/**
+ * Pushes the plan toward the protein target.
+ * 1. Up to `maxSwaps` times: take unlocked meals from lowest protein up and swap the
+ *    first one that has a higher-protein alternative in the active diet.
+ * 2. While still short: add sides, filling the meal with the fewest sides first,
+ *    up to `maxSidesPerMeal` each.
+ * Locked meals are never changed.
+ *
+ * For a lighter automatic fit after a shuffle, call with { maxSwaps: 1, maxSidesPerMeal: 1 }.
+ *
+ * @param {object[]} recipes  recipe library
+ * @param {object[]} sides    side library (sides.json)
+ * @param {object}   prefs    { diet, cookMode, phase, nutrients, fridgeIngredients }
+ * @param {object}   plan     { breakfast, lunch, dinner } meal objects
+ * @param {number}   target   protein goal in grams (the slider value)
+ * @returns {{plan: object, changes: object[], status: object}}
+ */
+export function closeGap(recipes, sides, prefs, plan, target, {
+  lockedTypes = [],
+  recentIds = [],
+  maxSwaps = 3,
+  maxSidesPerMeal = 2,
+  rng = Math.random
+} = {}) {
+  let next = { ...plan };
+  const changes = [];
+  const shortfall = () => Math.max(0, target - dailyProtein(next));
+  const free = MEAL_TYPES.filter((t) => next[t] && !lockedTypes.includes(t));
+
+  for (let n = 0; n < maxSwaps && shortfall() > 0; n++) {
+    const lowestFirst = [...free].sort((a, b) => mealProtein(next[a]) - mealProtein(next[b]));
+    let swapped = false;
+    for (const t of lowestFirst) {
+      const meal = bestProteinSwap(recipes, prefs, next, t, shortfall(), recentIds, rng);
+      if (!meal) continue;
+      changes.push({
+        type: 'swap',
+        mealType: t,
+        from: next[t].recipe.id,
+        to: meal.recipe.id,
+        gain: meal.recipe.proteinGrams - next[t].recipe.proteinGrams
+      });
+      next = { ...next, [t]: meal };
+      swapped = true;
+      break;
+    }
+    if (!swapped) break;
+  }
+
+  const open = new Set(free);
+  while (shortfall() > 0 && open.size) {
+    const t = [...open].sort((a, b) =>
+      (next[a].sides || []).length - (next[b].sides || []).length ||
+      mealProtein(next[a]) - mealProtein(next[b])
+    )[0];
+    if ((next[t].sides || []).length >= maxSidesPerMeal) {
+      open.delete(t);
+      continue;
+    }
+    const usedIds = MEAL_TYPES.flatMap((m) => (next[m]?.sides || []).map((s) => s.id));
+    const side = pickSide(sides, prefs, next[t], t, shortfall(), usedIds, rng);
+    if (!side) {
+      open.delete(t);
+      continue;
+    }
+    next = { ...next, [t]: { ...next[t], sides: [...(next[t].sides || []), side] } };
+    changes.push({ type: 'side', mealType: t, side: side.id, gain: side.proteinGrams });
+  }
+
+  return { plan: next, changes, status: proteinStatus(next, target) };
+}

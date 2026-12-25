@@ -1,0 +1,40 @@
+/* Design tokens: colour, type, spacing, radius. Light and dark come from light-dark(). */
+:root {
+  color-scheme: light dark;
+
+  /* Colour */
+  --sun: light-dark(#f4b324, #2e2307);          /* turmeric header band */
+  --bg: light-dark(#fffdf8, #14110a);
+  --surface: light-dark(#ffffff, #1f1a0e);
+  --soft: light-dark(#fff4d4, #2a2211);
+  --chip: light-dark(#fff8e4, #3a2d0c);
+  --ink: light-dark(#21190a, #f7eedb);
+  --mute: light-dark(#5b4a26, #c9b98f);
+  --line: light-dark(#21190a1f, #f7eedb26);
+  --line-strong: light-dark(#21190a59, #f7eedb66);
+  --on-ink: light-dark(#ffffff, #14110a);
+  --leaf: light-dark(#1f6e44, #5cc28a);           /* banana leaf */
+  --chili: light-dark(#c92a20, #ff6b57);          /* accent */
+  --steel: #c3c9ce;
+
+  /* Food colours by zone */
+  --zone-grain: #f2c230;
+  --zone-pulse: #e8902c;
+  --zone-sabzi: #6ea83a;
+  --zone-protein_main: #b9472a;
+
+  /* Type */
+  --font-display: "Baloo 2", system-ui, sans-serif;
+  --font-body: Hind, system-ui, sans-serif;
+
+  /* Shape and space */
+  --r-sm: 12px;
+  --r-md: 16px;
+  --r-lg: 24px;
+  --tap: 44px;
+  --gutter: 16px;
+  --shadow: 0 1px 0 #0000000a, 0 10px 28px -16px #3a2a0055;
+  --shadow-lg: 0 18px 40px -14px #2a1c0066;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }

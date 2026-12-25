@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Thali Meal Planner</title>
+  <meta name="description" content="Build a day's Indian thali (breakfast, lunch and dinner) from your diet, cook time, fridge and protein goal.">
+  <meta name="theme-color" content="#f4b324">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23c3c9ce'/%3E%3Ccircle cx='32' cy='32' r='22' fill='%23f2c230'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Hind:wght@400;600&display=swap">
+  <link rel="stylesheet" href="css/variables.css">
+  <link rel="stylesheet" href="css/main.css">
+  <link rel="stylesheet" href="css/components.css">
+  <script type="module" src="js/ui/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-in">
+      <div class="brand">
+        <h1>Meal Planner</h1>
+        <p>Build today's thali from what you like and what you have.</p>
+      </div>
+      <div class="seg" id="diet" role="group" aria-label="Diet"></div>
+    </div>
+  </header>
+
+  <div class="wrap layout">
+    <aside class="panel" aria-label="Preferences">
+      <section class="block">
+        <h2 class="label">Phase</h2>
+        <div class="phases" id="phases" role="group" aria-label="Phase"></div>
+      </section>
+
+      <section class="block">
+        <h2 class="label">Cook time</h2>
+        <div class="pills" id="cook" role="group" aria-label="Cook time"></div>
+        <h2 class="label spaced">Lean on</h2>
+        <div class="pills" id="nutrients" role="group" aria-label="Nutrients"></div>
+      </section>
+
+      <section class="block fridge">
+        <h2 class="label"><label for="fridge-input">In my fridge</label></h2>
+        <form class="combo" id="fridge-form" autocomplete="off">
+          <div class="combo-field">
+            <input id="fridge-input" type="text" role="combobox" aria-expanded="false"
+              aria-controls="fridge-suggest" aria-autocomplete="list"
+              placeholder="Type an ingredient" enterkeyhint="done">
+            <ul class="suggest" id="fridge-suggest" role="listbox" aria-label="Suggestions" hidden></ul>
+          </div>
+          <button class="btn" type="submit">Add</button>
+        </form>
+        <div class="chips" id="fridge-chips"></div>
+        <p class="hint" id="fridge-hint"></p>
+      </section>
+    </aside>
+
+    <main class="main">
+      <section class="protein" aria-labelledby="protein-title">
+        <div class="ring" id="ring"></div>
+        <div class="protein-body">
+          <h2 class="label" id="protein-title"><label for="target">Daily protein goal</label></h2>
+          <div class="target-row">
+            <input type="range" id="target" min="50" max="150" step="5" value="80">
+            <output id="target-out" for="target">80 g</output>
+          </div>
+          <p class="status" id="protein-status" aria-live="polite"></p>
+          <button class="btn leaf" id="close-gap" type="button" data-action="close-gap">Close the gap</button>
+          <p class="hint" id="gap-note" hidden></p>
+        </div>
+      </section>
+
+      <div class="meals-head">
+        <h2>Today's thali</h2>
+        <p class="hint" id="meals-meta"></p>
+      </div>
+      <div class="meals" id="meals"><p class="loading">Setting the table…</p></div>
+    </main>
+  </div>
+
+  <div class="dock">
+    <button class="btn ghost" id="undo" type="button" data-action="undo" disabled>Undo</button>
+    <button class="btn main" id="shuffle" type="button" data-action="shuffle">Shuffle thali</button>
+  </div>
+
+  <dialog class="sheet" id="recipe" aria-labelledby="recipe-title"></dialog>
+</body>
+</html>

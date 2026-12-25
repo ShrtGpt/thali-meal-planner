@@ -1,0 +1,53 @@
+/* Base and page layout. Mobile first; wide-screen layout from 1024px. */
+*, *::before, *::after { box-sizing: border-box; min-width: 0; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.55 var(--font-body);
+  overflow-x: clip;
+  padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); /* room for the dock */
+}
+h1, h2, h3 { font-family: var(--font-display); line-height: 1.1; margin: 0; }
+button, input, output { font: inherit; color: inherit; }
+button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 3px solid var(--chili); outline-offset: 2px; }
+
+.wrap {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding-left: max(var(--gutter), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--gutter), env(safe-area-inset-right, 0px));
+}
+
+/* Header band */
+.top { background: var(--sun); padding-block: 20px; }
+.top-in { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 14px 32px; }
+.brand h1 { font-size: clamp(32px, 4.6vw, 48px); font-weight: 800; }
+.brand p { margin: 4px 0 0; color: var(--mute); }
+.top .seg { flex: 1 1 380px; max-width: 560px; }
+
+/* Columns */
+.layout { display: grid; gap: 16px; padding-block: 16px; }
+.panel, .main { display: grid; gap: 16px; align-content: start; }
+.block { background: var(--surface); border-radius: var(--r-lg); padding: 16px; box-shadow: var(--shadow); }
+.label { font-size: 18px; font-weight: 800; margin-bottom: 10px; }
+.label.spaced { margin-top: 18px; }
+.hint { font-size: 14px; color: var(--mute); margin: 8px 0 0; }
+
+.meals-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+.meals-head h2 { font-size: clamp(26px, 3vw, 34px); font-weight: 800; }
+.meals-head .hint { margin: 0; }
+.meals { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.loading, .error { grid-column: 1 / -1; padding: 32px 0; color: var(--mute); }
+.error { color: var(--chili); font-weight: 600; }
+
+@media (min-width: 1024px) {
+  body { padding-bottom: 40px; }
+  .layout { grid-template-columns: 340px minmax(0, 1fr); gap: 28px; padding-block: 28px; }
+  .meals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) and (min-height: 820px) {
+  .panel { position: sticky; top: 20px; }
+}
