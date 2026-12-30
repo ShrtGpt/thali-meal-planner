@@ -1,0 +1,14 @@
+{
+  "name": "@thali/engine",
+  "version": "0.2.0",
+  "description": "Pure meal-planning engine: filtering, scoring, protein and dish inference. No DOM, no I/O.",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test \"test/**/*.test.ts\""
+  }
+}

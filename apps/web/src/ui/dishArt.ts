@@ -1,5 +1,5 @@
 /**
- * dishArt.js
+ * dishArt.ts
  * Small SVG illustrations of each dish, drawn from its name and ingredients:
  * the serving form (katori, rice on a plate, dosa, glass, wrap…), the colour of the
  * gravy or rice, and toppings (paneer cubes, eggs, chana, peas, greens…).
@@ -7,15 +7,23 @@
  * always looks the same. The same rules work for the user's own meals.
  */
 
-const STEEL = { body: '#c3c8cf', rim: '#e3e6ea', hi: '#ffffff' };
-const CERAMIC = { body: '#f4f5f7', rim: '#e6e8ec', hi: '#ffffff' };
+import type { Recipe, Rng } from '@thali/engine';
+
+type Pt = [number, number];
+type ColorRule = readonly [RegExp, string];
+interface Material { body: string; rim: string; hi: string }
+export type DishLook = ReturnType<typeof dishLook>;
+type ArtRecipe = Pick<Recipe, 'name' | 'ingredients' | 'zone'> & { id?: string };
+
+const STEEL: Material = { body: '#c3c8cf', rim: '#e3e6ea', hi: '#ffffff' };
+const CERAMIC: Material = { body: '#f4f5f7', rim: '#e6e8ec', hi: '#ffffff' };
 const PLATE = '#fbfbfc';
 const PLATE_RIM = '#dcdfe5';
 const GARNISH = '#3f8f2e';
 
 /* ---------- seeded random ---------- */
 
-function seeded(seed) {
+function seeded(seed: string): Rng {
   let h = 2166136261;
   for (const c of String(seed)) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
   return () => {
@@ -28,8 +36,8 @@ function seeded(seed) {
 }
 
 /** Up to n points inside an ellipse, spread out so toppings don't overlap. */
-function scatter(rand, n, cx, cy, rx, ry, gap = 2.8) {
-  const pts = [];
+function scatter(rand: Rng, n: number, cx: number, cy: number, rx: number, ry: number, gap = 2.8): Pt[] {
+  const pts: Pt[] = [];
   for (let tries = 0; pts.length < n && tries < 300; tries++) {
     const a = rand() * Math.PI * 2;
     const d = Math.sqrt(rand()) * 0.8;
@@ -40,11 +48,11 @@ function scatter(rand, n, cx, cy, rx, ry, gap = 2.8) {
   return pts;
 }
 
-const f = (n) => n.toFixed(1);
+const f = (n: number) => n.toFixed(1);
 
 /* ---------- reading the dish ---------- */
 
-const FORM_RULES = [
+const FORM_RULES: readonly (readonly [string, RegExp])[] = [
   ['porridge', /\b(porridge|oats|malt|fruit bowl)\b/],
   ['glass', /\b(smoothie|lassi|shake|sharbat|milk|chaas)\b/],
   ['salad', /\b(salad|chaat|sprouts|sundal|bowl)\b/],
@@ -59,7 +67,7 @@ const FORM_RULES = [
 const NOT_GRILL = /\b(masala|curry|gravy|makhani|butter|korma)\b/;
 const CURRY_CHAWAL = /\b(rajma|dal|daal|kadhi|chole|chana|lobia)\s+(chawal|bhaat|rice)\b/;
 
-function formOf(main) {
+function formOf(main: string): string {
   if (CURRY_CHAWAL.test(main)) return 'curry';
   for (const [form, re] of FORM_RULES) {
     if (!re.test(main)) continue;
@@ -69,7 +77,7 @@ function formOf(main) {
   return 'curry';
 }
 
-function sideOf(name, main, form) {
+function sideOf(name: string, main: string, form: string): string | null {
   const withPart = name.includes(' with ') ? name.split(' with ').slice(1).join(' ') : '';
   const text = withPart || (CURRY_CHAWAL.test(main) ? 'rice' : '') || (/\b(pav)\b/.test(name) ? 'pav' : '');
   if (!text || form === 'glass') return null;
@@ -83,7 +91,7 @@ function sideOf(name, main, form) {
   return null;
 }
 
-const SAUCES = [
+const SAUCES: readonly ColorRule[] = [
   [/\b(palak|saag|spinach|sarson|methi|hariyali|pudina|green)\b/, '#5f9b37'],
   [/\b(rajma|kala chana|chole|lobia|ghugni|usal|misal)\b/, '#8a3b20'],
   [/\b(makhani|butter|tikka masala|kadai|kadhai|shakshuka|tomato)\b/, '#d65128'],
@@ -98,30 +106,31 @@ const SAUCES = [
   [/\b(keema|kheema)\b/, '#8f4425'],
   [/\b(curry|masala|rogan|bhuna|jhol|vindaloo|chettinad|roast|gosht|xacuti|do pyaza)\b/, '#ad4420']
 ];
-const ZONE_SAUCE = { sabzi: '#82a83c', pulse: '#e3a52e', protein_main: '#b5452a', grain: '#e1b45c' };
+const ZONE_SAUCE: Record<string, string> = { sabzi: '#82a83c', pulse: '#e3a52e', protein_main: '#b5452a', grain: '#e1b45c' };
 
-const RICE_COLORS = [
+const RICE_COLORS: readonly ColorRule[] = [
   [/\bbiryani\b/, '#f0c766'], [/\blemon\b/, '#f1cf45'], [/\b(bisi bele|sambar rice|rasam rice)\b/, '#d77437'],
   [/\b(khichdi|pongal)\b/, '#e6c15d'], [/\bcurd rice\b/, '#f8f6f0'], [/\bpoha\b/, '#f3d25f'],
   [/\b(upma|sevai|vermicelli)\b/, '#eee0b4'], [/\bfried rice\b/, '#e5c487'], [/\bbrown\b/, '#cfa473'],
   [/\bquinoa\b/, '#e6d4a4'], [/\bdalia\b/, '#d8b57c'], [/\bputtu\b/, '#f3ecdc'], [/\bnoodles\b/, '#ecc977']
 ];
 
-const FLAT_COLORS = [
+const FLAT_COLORS: readonly ColorRule[] = [
   [/\bomelet/, '#f4cc45'], [/\bmoong\b/, '#c6c056'], [/\b(pesarattu|adai)\b/, '#bdb04b'],
   [/\b(besan|chilla|cheela)\b/, '#e4b23d'], [/\buttapam\b/, '#efd7a0'], [/\bthepla\b/, '#c9b46b'],
   [/\bragi\b/, '#8a5b45'], [/\b(bhakri|jowar|bajra|mudde)\b/, '#c9a978'], [/\bparatha\b/, '#e2b067']
 ];
-const DRINK_COLORS = [
+const DRINK_COLORS: readonly ColorRule[] = [
   [/\bbanana\b/, '#efd89c'], [/\b(mango)\b/, '#f2b33b'], [/\b(berry|beet)\b/, '#b23a5a'],
   [/\b(sattu)\b/, '#ccb184'], [/\b(chaas)\b/, '#e9eee0'], [/\b(lassi|milk)\b/, '#f7f4ec']
 ];
-const pick = (rules, text, fallback) => (rules.find(([re]) => re.test(text)) || [null, fallback])[1];
+const pick = <F extends string | null>(rules: readonly ColorRule[], text: string, fallback: F): string | F =>
+  rules.find(([re]) => re.test(text))?.[1] ?? fallback;
 
-function toppingsOf(text, ingredients) {
+function toppingsOf(text: string, ingredients: readonly string[]): string[] {
   const all = `${text} ${ingredients.join(' ')}`;
-  const list = [];
-  const add = (k, re) => { if (list.length < 2 && re.test(all) && !list.includes(k)) list.push(k); };
+  const list: string[] = [];
+  const add = (k: string, re: RegExp) => { if (list.length < 2 && re.test(all) && !list.includes(k)) list.push(k); };
   add('egg', /\b(egg|eggs|anda)\b/);
   add('paneer', /\b(paneer|tofu)\b/);
   add('prawn', /\b(prawns?|shrimp|jhinga)\b/);
@@ -139,9 +148,9 @@ function toppingsOf(text, ingredients) {
 }
 
 /** What the dish looks like, as plain data. Exported for tests. */
-export function dishLook(recipe) {
+export function dishLook(recipe: ArtRecipe) {
   const name = recipe.name.toLowerCase();
-  const main = name.split(' with ')[0];
+  const main = name.split(' with ')[0] ?? name;
   const ingredients = recipe.ingredients || [];
   const form = formOf(main);
   return {
@@ -159,8 +168,8 @@ export function dishLook(recipe) {
 
 /* ---------- toppings ---------- */
 
-function topping(kind, x, y, rand, s = 1) {
-  const r = (a, b) => a + rand() * (b - a);
+function topping(kind: string, x: number, y: number, rand: Rng, s = 1): string {
+  const r = (a: number, b: number) => a + rand() * (b - a);
   switch (kind) {
     case 'paneer': return `<rect x="${f(x - 2.3 * s)}" y="${f(y - 1.9 * s)}" width="${f(4.6 * s)}" height="${f(3.8 * s)}" rx="${f(0.9 * s)}" fill="#fbf5e6" stroke="#e0cfa8" stroke-width=".6" transform="rotate(${f(r(-25, 25))} ${f(x)} ${f(y)})"/>`;
     case 'egg': return `<ellipse cx="${f(x)}" cy="${f(y)}" rx="${f(3.6 * s)}" ry="${f(2.6 * s)}" fill="#fffdf6" stroke="#e7e2d3" stroke-width=".5"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(1.5 * s)}" fill="#f4b41a"/>`;
@@ -179,19 +188,19 @@ function topping(kind, x, y, rand, s = 1) {
   }
 }
 
-function leaves(rand, n, cx, cy, rx, ry) {
+function leaves(rand: Rng, n: number, cx: number, cy: number, rx: number, ry: number): string {
   return scatter(rand, n, cx, cy, rx, ry, 2).map(([x, y]) =>
     `<ellipse cx="${f(x)}" cy="${f(y)}" rx="1.5" ry=".9" fill="${GARNISH}" transform="rotate(${f(rand() * 180)} ${f(x)} ${f(y)})"/>`
   ).join('');
 }
 
 /** Toppings spread over an elliptical surface, plus a coriander garnish on savoury food. */
-function surface(look, rand, cx, cy, rx, ry, { count = 6, s = 1 } = {}) {
+function surface(look: DishLook, rand: Rng, cx: number, cy: number, rx: number, ry: number, { count = 6, s = 1 } = {}): string {
   let out = '';
   const kinds = look.toppings.length ? look.toppings : [];
   if (kinds.length) {
     const pts = scatter(rand, count, cx, cy, rx, ry);
-    out += pts.map(([x, y], i) => topping(kinds[i % kinds.length], x, y, rand, s)).join('');
+    out += pts.map(([x, y], i) => topping(kinds[i % kinds.length] ?? 'veg', x, y, rand, s)).join('');
   }
   if (look.creamy) out += `<path d="M${f(cx - rx * .45)} ${f(cy + ry * .1)}q${f(rx * .25)} ${f(-ry * .5)} ${f(rx * .5)} 0t${f(rx * .45)} 0" fill="none" stroke="#fff7e6" stroke-width="1.4" stroke-linecap="round" opacity=".9"/>`;
   if (look.savoury) out += leaves(rand, 3, cx, cy, rx, ry);
@@ -200,10 +209,10 @@ function surface(look, rand, cx, cy, rx, ry, { count = 6, s = 1 } = {}) {
 
 /* ---------- pieces ---------- */
 
-const shadow = (cx, cy, rx) => `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="3.2" fill="#000" opacity=".1"/>`;
+const shadow = (cx: number, cy: number, rx: number) => `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="3.2" fill="#000" opacity=".1"/>`;
 
 /** A katori seen from slightly above, filled with gravy. Spans x 6–58, y 19–56. */
-function bowl(fill, inner, material = STEEL) {
+function bowl(fill: string, inner: string, material: Material = STEEL): string {
   return `${shadow(32, 55, 21)}
     <path d="M6 28C7.5 47 18 54 32 54S56.5 47 58 28Z" fill="${material.body}"/>
     <path d="M11.5 34c2.5 9 9 14 18 15" fill="none" stroke="${material.hi}" stroke-opacity=".55" stroke-width="2.4" stroke-linecap="round"/>
@@ -212,7 +221,7 @@ function bowl(fill, inner, material = STEEL) {
     <ellipse cx="25" cy="26.4" rx="9" ry="2" fill="#fff" opacity=".16"/>
     ${inner}`;
 }
-const bowlSurface = (look, rand, opts) => surface(look, rand, 32, 28.8, 19.5, 5.6, opts);
+const bowlSurface = (look: DishLook, rand: Rng, opts: { count?: number; s?: number }) => surface(look, rand, 32, 28.8, 19.5, 5.6, opts);
 
 function plate(cx = 32, cy = 44, rx = 29, ry = 11.5) {
   return `${shadow(cx, cy + ry - 1, rx - 4)}
@@ -220,32 +229,32 @@ function plate(cx = 32, cy = 44, rx = 29, ry = 11.5) {
     <ellipse cx="${cx}" cy="${cy - .8}" rx="${rx - 3.4}" ry="${ry - 2.6}" fill="${PLATE}"/>`;
 }
 
-function riceMound(color, cx, base, w, h, rand) {
+function riceMound(color: string, cx: number, base: number, w: number, h: number, rand: Rng): string {
   const grains = scatter(rand, 9, cx, base - h * .5, w * .7, h * .35, 2).map(([x, y]) =>
     `<ellipse cx="${f(x)}" cy="${f(y)}" rx="1.3" ry=".55" fill="#fff" opacity=".7" transform="rotate(${f(rand() * 180)} ${f(x)} ${f(y)})"/>`).join('');
   return `<path d="M${cx - w} ${base}C${cx - w} ${base - h * .9} ${cx - w * .45} ${base - h} ${cx} ${base - h}S${cx + w} ${base - h * .9} ${cx + w} ${base}Z" fill="${color}"/>
     <path d="M${cx - w * .55} ${base - h * .55}q${w * .2} ${-h * .35} ${w * .5} ${-h * .4}" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.6" stroke-linecap="round"/>${grains}`;
 }
 
-function rotiStack(cx, cy) {
+function rotiStack(cx: number, cy: number): string {
   return [0, 1].map((k) => `<ellipse cx="${cx - k * 2}" cy="${cy - k * 3}" rx="15" ry="7" fill="${k ? '#ecc683' : '#e1b56d'}" stroke="#c99550" stroke-width=".6"/>`).join('') +
     `<g fill="#a86b2c" opacity=".55"><circle cx="${cx - 6}" cy="${cy - 4}" r="1.2"/><circle cx="${cx + 2}" cy="${cy - 5}" r="1"/><circle cx="${cx - 1}" cy="${cy - 1.5}" r="1.4"/><circle cx="${cx + 6}" cy="${cy - 2.5}" r=".9"/></g>`;
 }
 
-function pavBuns(cx, cy) {
+function pavBuns(cx: number, cy: number): string {
   return [-6, 6].map((dx) => `<path d="M${cx + dx - 8} ${cy}c0-7 4-10 8-10s8 3 8 10z" fill="#d9963f"/><path d="M${cx + dx - 5} ${cy - 6}q3-3 6-1" stroke="#f3c47a" stroke-width="1.2" fill="none" stroke-linecap="round"/>`).join('');
 }
 
-function toastSlice(cx, cy, topColor) {
+function toastSlice(cx: number, cy: number, topColor: string | null): string {
   return `<rect x="${cx - 11}" y="${cy - 9}" width="22" height="15" rx="4" fill="#c98f43"/><rect x="${cx - 9.5}" y="${cy - 7.5}" width="19" height="12" rx="3" fill="#ecc27a"/>` +
     (topColor ? `<ellipse cx="${cx}" cy="${cy - 1.5}" rx="7" ry="4" fill="${topColor}"/>` : '');
 }
 
-const small = (inner, tx, ty, s) => `<g transform="translate(${tx} ${ty}) scale(${s})">${inner}</g>`;
+const small = (inner: string, tx: number, ty: number, s: number) => `<g transform="translate(${tx} ${ty}) scale(${s})">${inner}</g>`;
 
 /* ---------- whole compositions ---------- */
 
-function compose(look, rand, recipe) {
+function compose(look: DishLook, rand: Rng, recipe: ArtRecipe): string {
   switch (look.form) {
     case 'rice': {
       const top = surface(look, rand, 32, 35, 11, 5, { count: 4, s: .9 });
@@ -321,7 +330,7 @@ function compose(look, rand, recipe) {
 }
 
 /** The dish illustration as an inline SVG string (decorative: aria-hidden). */
-export function dishArt(recipe) {
+export function dishArt(recipe: ArtRecipe): string {
   const look = dishLook(recipe);
   const rand = seeded(recipe.id || recipe.name);
   return `<svg class="dish" viewBox="0 0 64 64" aria-hidden="true" focusable="false">${compose(look, rand, recipe)}</svg>`;

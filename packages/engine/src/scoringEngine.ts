@@ -1,5 +1,5 @@
 /**
- * scoringEngine.js
+ * scoringEngine.ts
  * Pure scoring and selection: scores each candidate, then picks at random from the
  * top 35% so every shuffle feels different but still fits the user's settings.
  * Randomness comes from an injectable `rng` (default Math.random) so results can be
@@ -10,7 +10,22 @@
  * (`sides` starts empty; proteinEngine adds side objects to it.)
  */
 
-import { MEAL_TYPES, filterRecipes, matchFridge, slotPool } from './filterEngine.js';
+import { MEAL_TYPES, filterRecipes, matchFridge, slotPool } from './filterEngine.ts';
+import type { Meal, Plan, Prefs, Recipe, Rng, ScoreBreakdown, Scored, SlotId } from './types.ts';
+
+/** What scoring looks at. `dayMeals` only needs zone and pulse, so partial recipes work in tests. */
+export interface ScoreContext {
+  phase?: string | null;
+  nutrients?: readonly string[];
+  fridgeIngredients?: readonly string[];
+  dayMeals?: readonly Pick<Recipe, 'zone' | 'pulse'>[];
+  recentIds?: readonly string[];
+}
+
+export interface PlanOptions {
+  recentIds?: readonly string[];
+  rng?: Rng;
+}
 
 export const WEIGHTS = Object.freeze({
   randomMax: 2,  // base score: Math.random() * 2
@@ -32,28 +47,22 @@ export const OWN_MEAL_CHANCE = 0.3;
 
 /**
  * Scores one recipe.
- * @param {object} recipe
- * @param {object} ctx
- * @param {string}  [ctx.phase]             selected phase card tag, e.g. 'high_protein'
- * @param {string[]}[ctx.nutrients]         selected nutrient tags, e.g. ['iron', 'fiber']
- * @param {string[]}[ctx.fridgeIngredients]
- * @param {object[]}[ctx.dayMeals]          recipes already chosen for today
- * @param {string[]}[ctx.recentIds]         ids of recently served recipes
- * @param {() => number} [rng]
+ * ctx.phase is the selected phase card tag (e.g. 'high_protein'), ctx.dayMeals the
+ * recipes already chosen for today, ctx.recentIds the recently served recipe ids.
  */
-export function scoreRecipe(recipe, {
+export function scoreRecipe(recipe: Recipe, {
   phase = null,
   nutrients = [],
   fridgeIngredients = [],
   dayMeals = [],
   recentIds = []
-} = {}, rng = Math.random) {
+}: ScoreContext = {}, rng: Rng = Math.random): Scored & { breakdown: ScoreBreakdown } {
   const fridgeHits = matchFridge(recipe, fridgeIngredients);
   const nutrientHits = nutrients.filter((n) => (recipe.nutrients || []).includes(n));
   const zoneRepeats = dayMeals.filter((m) => m.zone === recipe.zone).length;
   const pulseRepeats = recipe.pulse ? dayMeals.filter((m) => m.pulse === recipe.pulse).length : 0;
 
-  const breakdown = {
+  const breakdown: ScoreBreakdown = {
     random: rng() * WEIGHTS.randomMax,
     phase: phase && recipe.phase.includes(phase) ? WEIGHTS.phase : 0,
     nutrients: nutrientHits.length * WEIGHTS.nutrient,
@@ -66,31 +75,27 @@ export function scoreRecipe(recipe, {
 }
 
 /** Scores every recipe and sorts them, best first. */
-export function rankRecipes(recipes, ctx, rng = Math.random) {
+export function rankRecipes(recipes: readonly Recipe[], ctx: ScoreContext, rng: Rng = Math.random) {
   return recipes.map((r) => scoreRecipe(r, ctx, rng)).sort((a, b) => b.score - a.score);
 }
 
 /** Picks at random from the top ~35% of a ranked list (at least one candidate). */
-export function pickFromTop(ranked, rng = Math.random) {
+export function pickFromTop<T>(ranked: readonly T[], rng: Rng = Math.random): T | null {
   if (!ranked.length) return null;
   const n = Math.max(1, Math.ceil(ranked.length * TOP_FRACTION));
-  return ranked[Math.floor(rng() * n)];
+  return ranked[Math.floor(rng() * n)] ?? null;
 }
 
 /**
  * Chooses one meal for a slot.
- * @param {object[]} recipes  the recipe library
- * @param {string}   mealType
- * @param {object}   prefs    { diet, avoid, cookMode, phase, nutrients, fridgeIngredients }
- * @param {object}  [opts]    { dayMeals, recentIds, excludeIds, rng }
- * @returns {object|null} a meal object, or null only if the diet has no recipes left
+ * Returns null only if the diet and avoid list leave no recipes at all.
  */
-export function pickMeal(recipes, mealType, prefs, {
+export function pickMeal(recipes: readonly Recipe[], mealType: SlotId, prefs: Prefs, {
   dayMeals = [],
   recentIds = [],
   excludeIds = [],
   rng = Math.random
-} = {}) {
+}: PlanOptions & { dayMeals?: readonly Recipe[]; excludeIds?: readonly string[] } = {}): Meal | null {
   const { recipes: pool, relaxed } = filterRecipes(recipes, {
     diet: prefs.diet,
     mealType: slotPool(mealType),
@@ -107,75 +112,84 @@ export function pickMeal(recipes, mealType, prefs, {
 }
 
 /**
- * Builds a day of unique meals, one per slot.
- * @param {object[]} recipes
- * @param {object}   prefs
- * @param {object}  [opts]
- * @param {string[]}[opts.slots]      slot ids in time order (default: the three main meals)
- * @param {object}  [opts.locked]     meal objects to keep, keyed by slot
- * @param {string[]}[opts.recentIds]
- * @param {() => number} [opts.rng]
- * @returns {{breakfast: object, lunch: object, dinner: object}}
+ * Builds a day of unique meals, one per slot, keyed in slot (time) order.
+ * `slots` defaults to the three main meals; `locked` holds meals to keep, by slot.
+ * A slot nothing fits is left out of the plan.
  */
-export function planDay(recipes, prefs, { slots = MEAL_TYPES, locked = {}, recentIds = [], rng = Math.random } = {}) {
-  const chosen = {};
-  for (const t of slots) if (locked[t]) chosen[t] = locked[t];
+export function planDay(recipes: readonly Recipe[], prefs: Prefs, {
+  slots = MEAL_TYPES,
+  locked = {},
+  recentIds = [],
+  rng = Math.random
+}: PlanOptions & { slots?: readonly SlotId[]; locked?: Partial<Plan> } = {}): Plan {
+  const chosen: Plan = {};
+  for (const t of slots) {
+    const keep = locked[t];
+    if (keep) chosen[t] = keep;
+  }
   for (const t of slots) {
     if (chosen[t]) continue;
-    const dayMeals = Object.values(chosen).filter(Boolean).map((m) => m.recipe);
-    chosen[t] = pickMeal(recipes, t, prefs, { dayMeals, recentIds, rng });
+    const dayMeals = Object.values(chosen).map((m) => m.recipe);
+    const meal = pickMeal(recipes, t, prefs, { dayMeals, recentIds, rng });
+    if (meal) chosen[t] = meal;
   }
-  // Keys in slot (time) order.
-  return Object.fromEntries(slots.map((t) => [t, chosen[t]]));
+  const plan: Plan = {};
+  for (const t of slots) if (chosen[t]) plan[t] = chosen[t];
+  return plan;
 }
 
 /**
  * Re-rolls every unlocked meal. The current day's meals count as recently served,
- * so a shuffle leans towards new dishes.
- * @param {string[]} [opts.lockedTypes] meal types to keep, e.g. ['lunch']
+ * so a shuffle leans towards new dishes. `lockedTypes` are slots to keep, e.g. ['lunch'].
  */
-export function shuffleDay(recipes, prefs, currentPlan = {}, {
+export function shuffleDay(recipes: readonly Recipe[], prefs: Prefs, currentPlan: Plan = {}, {
   slots = Object.keys(currentPlan).length ? Object.keys(currentPlan) : MEAL_TYPES,
   lockedTypes = [],
   recentIds = [],
   rng = Math.random
-} = {}) {
-  const locked = Object.fromEntries(
-    lockedTypes.filter((t) => currentPlan[t]).map((t) => [t, currentPlan[t]])
-  );
-  const current = Object.values(currentPlan).filter(Boolean).map((m) => m.recipe.id);
+}: PlanOptions & { slots?: readonly SlotId[]; lockedTypes?: readonly SlotId[] } = {}): Plan {
+  const locked: Plan = {};
+  for (const t of lockedTypes) {
+    const keep = currentPlan[t];
+    if (keep) locked[t] = keep;
+  }
+  const current = Object.values(currentPlan).map((m) => m.recipe.id);
   return planDay(recipes, prefs, { slots, locked, recentIds: [...recentIds, ...current], rng });
 }
 
 /** Replaces one meal with a different recipe, keeping the others. */
-export function swapMeal(recipes, prefs, currentPlan, mealType, {
+export function swapMeal(recipes: readonly Recipe[], prefs: Prefs, currentPlan: Plan, mealType: SlotId, {
   recentIds = [],
   rng = Math.random
-} = {}) {
-  const dayMeals = Object.keys(currentPlan)
-    .filter((t) => t !== mealType && currentPlan[t])
-    .map((t) => currentPlan[t].recipe);
-  const currentId = currentPlan[mealType]?.recipe.id;
+}: PlanOptions = {}): Plan {
+  const dayMeals = Object.entries(currentPlan)
+    .filter(([t]) => t !== mealType)
+    .map(([, m]) => m.recipe);
+  const current = currentPlan[mealType];
   const next = pickMeal(recipes, mealType, prefs, {
     dayMeals,
     recentIds,
-    excludeIds: currentId ? [currentId] : [],
+    excludeIds: current ? [current.recipe.id] : [],
     rng
   });
-  return { ...currentPlan, [mealType]: next ?? currentPlan[mealType] };
+  const meal = next ?? current;
+  return meal ? { ...currentPlan, [mealType]: meal } : currentPlan;
 }
 
 /** A fixed mid-value in place of the random part, so a ranked list stays put between renders. */
-const STEADY = () => 0.5;
+const STEADY: Rng = () => 0.5;
 
 /**
  * Other good dishes for one slot, best first, for the "More dishes" rows.
  * Uses the same filters and scoring as the plan, but the fridge only boosts (it
  * doesn't filter) so there is more to explore. Today's dishes are left out.
- * @returns {object[]} scored entries: { recipe, score, breakdown, fridgeHits, nutrientHits }
  */
-export function rankAlternatives(recipes, prefs, plan, mealType, { recentIds = [], excludeIds = [], limit = 8 } = {}) {
-  const today = Object.values(plan).filter(Boolean).map((m) => m.recipe);
+export function rankAlternatives(recipes: readonly Recipe[], prefs: Prefs, plan: Plan, mealType: SlotId, {
+  recentIds = [],
+  excludeIds = [],
+  limit = 8
+}: { recentIds?: readonly string[]; excludeIds?: readonly string[]; limit?: number } = {}): Scored[] {
+  const today = Object.values(plan).map((m) => m.recipe);
   const { recipes: pool } = filterRecipes(recipes, {
     diet: prefs.diet,
     mealType: slotPool(mealType),
@@ -192,10 +206,12 @@ export function rankAlternatives(recipes, prefs, plan, mealType, { recentIds = [
  * Puts a chosen recipe into one slot. The slot's sides are cleared; the other
  * meals are untouched. Returns the plan unchanged if the recipe is unknown.
  */
-export function placeRecipe(recipes, prefs, plan, mealType, recipeId, { recentIds = [] } = {}) {
+export function placeRecipe(recipes: readonly Recipe[], prefs: Prefs, plan: Plan, mealType: SlotId, recipeId: string, {
+  recentIds = []
+}: { recentIds?: readonly string[] } = {}): Plan {
   const recipe = recipes.find((r) => r.id === recipeId);
   if (!recipe) return plan;
-  const dayMeals = Object.keys(plan).filter((t) => t !== mealType).map((t) => plan[t]?.recipe).filter(Boolean);
+  const dayMeals = Object.entries(plan).filter(([t]) => t !== mealType).map(([, m]) => m.recipe);
   const scored = scoreRecipe(recipe, { ...prefs, dayMeals, recentIds }, STEADY);
   return { ...plan, [mealType]: { mealType, ...scored, relaxed: [], sides: [] } };
 }

@@ -1,35 +1,44 @@
 # Thali Meal Planner
 
-A mobile-first web app that builds a day's Indian thali (breakfast, lunch and dinner) from your diet, cook time, phase, nutrients, fridge ingredients and protein goal.
-
-Everything runs in the browser: no backend, no build step, no dependencies.
+Mobile-first Indian thali planner: diet, allergy, fridge and protein-aware daily meals.
 
 ## Run locally
 
-```bash
-npm start
+Needs Node 22.18 or newer.
+
+```sh
+npm install
+npm run dev        # http://localhost:8766, live reload
+npm run check      # typecheck + tests + production build
+npm run build      # production files in apps/web/dist
+npm run preview    # serve the build on http://localhost:8765
 ```
-
-Then open http://localhost:8765. (`npm start` runs a static server through `npx serve`; no `npm install` needed.)
-
-While editing, run `npm run start:dev` instead and open http://localhost:8766. It reloads the page whenever an HTML, CSS, JS or JSON file changes (Browsersync through `npx`; CSS changes apply without a full reload).
-
-The app must be served over HTTP. Opening `index.html` directly as a file will not load the recipe data.
 
 ## Project layout
 
 ```
-index.html              planner page
-my-meals.html           "My dishes" page: save your own dishes
-css/                    variables, layout, components
-js/data/                recipes.json (155 recipes), sides.json, library.js (data loading),
-                        customMeals.js (your own meals, stored in this browser)
-js/engine/              filterEngine, scoringEngine, proteinEngine, inferEngine
-                        (allergen tags and name-based guesses; all pure logic, no DOM)
-js/ui/                  renderers.js (markup), app.js (planner state and events),
-                        myMeals.js (My dishes page), dishArt.js (dish illustrations),
-                        theme.js (light / dark / system theme)
+data/                   recipe and side catalog (recipes.json, sides.json), the source of truth
+packages/engine/        @thali/engine: pure planning logic shared by web and (soon) the API
+  src/types.ts            shared shapes: Recipe, Side, Prefs, Meal, Plan, CustomDish
+  src/filterEngine.ts     diet, meal type, cook time, fridge and avoid filters, with relaxation
+  src/scoringEngine.ts    scoring, shuffle, swap, "More dishes" ranking
+  src/proteinEngine.ts    protein totals and "Close the gap"
+  src/inferEngine.ts      allergen tags; fills in a user's own dish from its name and recipe
+  test/                   node:test suites (run as TypeScript, no build step)
+apps/web/               @thali/web: the TypeScript frontend, built with Vite
+  index.html              planner
+  my-meals.html           "My dishes": the user's own dishes
+  public/theme.js         light/dark theme, plain JS so it runs before first paint
+  src/app.ts              planner state, actions and wiring
+  src/myDishes.ts         My dishes page
+  src/ui/                 renderers, dish illustrations, DOM helpers
+  src/data/               library loading and browser storage
+  src/styles/             CSS
 ```
+
+The engine has no DOM, storage or network access, and never mutates its inputs.
+Node runs the `.ts` files directly (type stripping), so imports use `.ts` extensions
+and the code avoids TypeScript-only runtime syntax (`erasableSyntaxOnly`).
 
 ## Diet modes
 
@@ -41,7 +50,13 @@ Every day has the three main meals: breakfast, lunch and dinner. "Add a meal" ad
 up to 4 more, each with a name and time (e.g. "Evening snack" at 5:30 pm). Added meals
 sit in time order, draw from recipes tagged `snack`, and count toward the protein goal.
 The plan is keyed by slot id, so the engine handles any number of slots
-(`slotPool()` in `filterEngine.js` maps an added slot to the snack pool).
+(`slotPool()` in `filterEngine.ts` maps an added slot to the snack pool).
 
-"My dishes" (`my-meals.html`) is different: it saves dishes you cook so they join
-the shuffle.
+"My dishes" is different: it saves dishes you cook so they join the shuffle.
+
+## Deploy
+
+GitHub Pages builds and publishes `apps/web/dist` on every push to `main`
+(`.github/workflows/pages.yml`). In the repo, set Settings > Pages > Source to
+"GitHub Actions" once. CI (`.github/workflows/ci.yml`) runs typecheck, tests and
+build on every pull request.

@@ -1,0 +1,18 @@
+{
+  "name": "@thali/web",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 8765",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@thali/engine": "*"
+  },
+  "devDependencies": {
+    "vite": "^8.4.6"
+  }
+}

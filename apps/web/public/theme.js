@@ -4,6 +4,8 @@
  * so the saved choice applies before the first paint and the page never flashes.
  * The colours themselves use light-dark() in variables.css, which follows the
  * `color-scheme` set here. Saved in localStorage like the other settings.
+ * Plain JavaScript on purpose: it lives in public/ and is copied as is, because a
+ * bundled module would run after the first paint.
  */
 (function () {
   var KEY = 'thali.theme';

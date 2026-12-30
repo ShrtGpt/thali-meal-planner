@@ -1,5 +1,5 @@
 /**
- * inferEngine.js
+ * inferEngine.ts
  * Pure text rules that read a dish's name, ingredients or steps and work out what is
  * in it. Used two ways:
  * - to tag the built-in library with `contains` (allergens and "don't eat" items);
@@ -7,17 +7,18 @@
  * No DOM access and no storage.
  */
 
-import { normalizeIngredient } from './filterEngine.js';
+import { normalizeIngredient } from './filterEngine.ts';
+import type { CustomDish, Diet, Recipe } from './types.ts';
 
 /** Allergy tags (strict filters), close to the FSSAI allergen list. */
-export const ALLERGENS = [
+export const ALLERGENS: readonly (readonly [tag: string, label: string])[] = [
   ['gluten', 'Gluten'], ['dairy', 'Dairy'], ['egg', 'Egg'], ['peanut', 'Peanuts'],
   ['treenut', 'Tree nuts'], ['soy', 'Soya'], ['sesame', 'Sesame'], ['mustard', 'Mustard'],
   ['fish', 'Fish'], ['shellfish', 'Shellfish']
 ];
 
 /** Things people simply don't eat (also strict, but not medical). */
-export const DONT_EAT = [
+export const DONT_EAT: readonly (readonly [tag: string, label: string])[] = [
   ['mushroom', 'Mushroom'], ['onion_garlic', 'Onion & garlic'], ['brinjal', 'Brinjal']
 ];
 
@@ -26,7 +27,7 @@ const NOT_DAIRY = /\b(coconut milk|coconut cream|soy milk|soy curd|peanut butter
 const GLUTEN_FREE_FLOURS = '(?:rice|gram|ragi|jowar|maize|bajra|puttu|corn|chickpea)';
 const GLUTEN_FREE_ROTIS = '(?:makki|bajra|jowar|ragi|maize)';
 
-const RULES = {
+const RULES: Record<string, RegExp> = {
   gluten: new RegExp(
     String.raw`\b(?:whole wheat|wheat|atta|maida|semolina|rava|sooji|suji|dalia|broken wheat|pasta|bread|breadcrumbs|toast|pav|sandwich|chapatis?|parathas?|thepla|naan|kulcha|luchi|puri|oats|barley|hing|asafoetida|soy sauce|seitan|baati|dhokli|litti|thalipeeth|rolls?|wraps?|frankie|momos?|noodles|chowmein|hakka|manchurian|samosas?|kachori|bhature|bhatura|chole bhature|pizza|burgers?|biscuits?|cake|khakhra|mathri|vermicelli|seviyan|semiya)\b` +
     String.raw`|(?<!${GLUTEN_FREE_FLOURS} )\bflour\b|(?<!${GLUTEN_FREE_ROTIS} )\brotis?\b`),
@@ -45,12 +46,12 @@ const RULES = {
 };
 
 /** Tags found in a block of text, in ALLERGENS then DONT_EAT order. */
-export function inferContains(text) {
+export function inferContains(text: unknown): string[] {
   const t = ` ${String(text).toLowerCase()} `;
   const dairyText = t.replace(NOT_DAIRY, ' ');
   return [...ALLERGENS, ...DONT_EAT]
     .map(([tag]) => tag)
-    .filter((tag) => RULES[tag].test(tag === 'dairy' ? dairyText : t));
+    .filter((tag) => RULES[tag]?.test(tag === 'dairy' ? dairyText : t));
 }
 
 /* ---------- a user's own meal, from its name ---------- */
@@ -60,7 +61,7 @@ const EGG = /\b(eggs?|anda|ande|omelettes?|omelets?|akuri)\b/;
 const DAIRY = /\b(paneer|curd|dahi|ghee|butter|malai|kheer|raita|cheese|milk|lassi|kadhi|shrikhand|rabri|khoa|cream)\b/;
 
 /** Diet guessed from a dish name. Unknown dishes default to 'veg', never 'vegan'. */
-export function inferDiet(name) {
+export function inferDiet(name: string): Diet {
   const n = name.toLowerCase();
   if (MEAT.test(n)) return 'non-veg';
   if (EGG.test(n)) return 'eggetarian';
@@ -68,7 +69,7 @@ export function inferDiet(name) {
   return 'veg';
 }
 
-const PROTEIN_HINTS = [
+const PROTEIN_HINTS: readonly (readonly [RegExp, number])[] = [
   [/\b(chicken|murgh|mutton|gosht|lamb|meat|nihari)\b/, 28],
   [/\b(fish|machli|macher)\b/, 26],
   [/\b(keema|kheema|prawns?|jhinga|shrimps?)\b/, 24],
@@ -80,7 +81,7 @@ const PROTEIN_HINTS = [
 ];
 
 /** Rough protein per serving from the name: the richest keyword wins, otherwise 8 g. */
-export function inferProtein(name) {
+export function inferProtein(name: string): number {
   const n = name.toLowerCase();
   return PROTEIN_HINTS.reduce((best, [re, g]) => (re.test(n) ? Math.max(best, g) : best), 8);
 }
@@ -89,7 +90,7 @@ export function inferProtein(name) {
  * Ingredient tags spotted in the name, using the library's vocabulary and the Hindi
  * synonyms in filterEngine: "Aloo matar" gives ['potato', 'peas'].
  */
-export function inferIngredients(name, vocabulary) {
+export function inferIngredients(name: string, vocabulary: readonly string[]): string[] {
   const words = name.toLowerCase().split(/[^a-z]+/).filter(Boolean);
   const text = ` ${words.map((w) => normalizeIngredient(w)).join(' ')} ${normalizeIngredient(name)} `;
   return vocabulary.filter((v) => text.includes(` ${normalizeIngredient(v)} `));
@@ -106,20 +107,20 @@ const SABZI_WORDS = /\b(sabzi|subzi|bhaji|bharta|aloo|gobi|bhindi|baingan|saag|p
  * (an egg in the steps makes the dish eggetarian). Protein still comes from the name,
  * so a passing "a splash of milk" doesn't inflate it.
  */
-export function splitSteps(text) {
+export function splitSteps(text: unknown): string[] {
   return String(text || '')
     .split(/\r?\n/)
     .map((l) => l.replace(/^\s*(?:\d+\s*[.):-]|[-*•])\s*/, '').trim())
     .filter(Boolean);
 }
 
-export function buildCustomRecipe(meal, vocabulary = []) {
+export function buildCustomRecipe(meal: CustomDish, vocabulary: readonly string[] = []): Recipe {
   const name = meal.name.trim();
   const n = name.toLowerCase();
   const steps = splitSteps(meal.recipe);
   const text = [name, ...steps].join(' | ');
   const diet = meal.diet || inferDiet(text);
-  const proteinGrams = Number.isFinite(meal.proteinGrams) ? meal.proteinGrams : inferProtein(name);
+  const proteinGrams = typeof meal.proteinGrams === 'number' && Number.isFinite(meal.proteinGrams) ? meal.proteinGrams : inferProtein(name);
   return {
     id: meal.id,
     name,

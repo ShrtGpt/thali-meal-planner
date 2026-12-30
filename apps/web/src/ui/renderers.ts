@@ -1,63 +1,80 @@
 /**
- * renderers.js
+ * renderers.ts
  * DOM rendering only. Each function takes plain state and writes markup into an
  * element; none of them changes app state. Buttons carry data-action / data-value /
  * data-meal attributes, and app.js handles their clicks through one delegated listener.
  * Every value that comes from data is escaped before it joins HTML.
  */
 
-import { matchFridge } from '../engine/filterEngine.js';
-import { ALLERGENS, DONT_EAT } from '../engine/inferEngine.js';
-import { dishArt } from './dishArt.js';
+import { matchFridge, ALLERGENS, DONT_EAT } from '@thali/engine';
+import { dishArt } from './dishArt.ts';
+import type { CookMode, Diet, Meal, Plan, Prefs, Scored, SlotId } from '@thali/engine';
+import type { ProteinStatus } from '@thali/engine';
 
-export const DIET_OPTIONS = [
+/** A meal of the day as the renderers see it. Main meals use their own icon; added ones the snack cup. */
+export interface Slot {
+  id: SlotId;
+  label: string;
+  /** "HH:MM" */
+  time: string;
+  extra: boolean;
+}
+
+export interface ExploreRow {
+  slot: Slot;
+  current: string | undefined;
+  alts: Scored[];
+}
+
+type Option = readonly [value: string, label: string, sub?: string];
+
+/** querySelector for elements the markup is known to contain. */
+const q = <T extends Element = HTMLElement>(root: ParentNode, sel: string): T => root.querySelector(sel) as T;
+
+export const DIET_OPTIONS: readonly (readonly [Diet, string])[] = [
   ['vegan', 'Vegan'],
   ['veg', 'Veg'],
   ['eggetarian', 'Veg + egg'],
   ['non-veg', 'Non-veg']
 ];
-export const COOK_OPTIONS = [
+export const COOK_OPTIONS: readonly (readonly [CookMode, string, string])[] = [
   ['quick', 'Quick', 'up to 20 min'],
   ['standard', 'Standard', 'up to 45 min'],
   ['slow', 'Slow', 'any time']
 ];
-export const PHASE_OPTIONS = [
+export const PHASE_OPTIONS: readonly (readonly [string, string, string])[] = [
   ['any', 'Any day', 'No preference'],
   ['high_protein', 'High protein', 'Paneer, eggs, dals, meat'],
   ['comfort', 'Comfort', 'Warm and homely'],
   ['light', 'Light', 'Easy on the stomach'],
   ['fresh', 'Fresh', 'Crunchy and bright']
 ];
-export const NUTRIENT_OPTIONS = [
+export const NUTRIENT_OPTIONS: readonly (readonly [string, string])[] = [
   ['iron', 'Iron'], ['fiber', 'Fiber'], ['calcium', 'Calcium'], ['magnesium', 'Magnesium'],
   ['zinc', 'Zinc'], ['b12', 'B12'], ['omega3', 'Omega-3'], ['vitamin_c', 'Vitamin C']
 ];
-export const MEAL_LABELS = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack' };
+export const MEAL_LABELS: Record<string, string> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack' };
 
 /** "17:30" as the user's clock shows it, e.g. "5:30 pm". */
-export const formatTime = (hhmm) => {
-  const [h, m] = String(hhmm).split(':').map(Number);
+export const formatTime = (hhmm: string): string => {
+  const [h = 0, m = 0] = String(hhmm).split(':').map(Number);
   return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 };
 
-/**
- * Slot shape the renderers take: { id, label, time, extra }. Main meals use their own
- * icon; added meals use the snack cup.
- */
-const slotIcon = (slot) => icon(slot.extra ? 'snack' : slot.id);
-const ZONE_LABELS = { grain: 'Grain', pulse: 'Pulse', sabzi: 'Sabzi', protein_main: 'Protein-rich' };
-const DIET_LABELS = { vegan: 'Vegan', veg: 'Veg', eggetarian: 'Egg', 'non-veg': 'Non-veg' };
-const RELAX_LABELS = { fridge: 'fridge', cookMode: 'cook time', mealType: 'meal type' };
+const slotIcon = (slot: Slot) => icon(slot.extra ? 'snack' : slot.id);
+const ZONE_LABELS: Record<string, string> = { grain: 'Grain', pulse: 'Pulse', sabzi: 'Sabzi', protein_main: 'Protein-rich' };
+const DIET_LABELS: Record<string, string> = { vegan: 'Vegan', veg: 'Veg', eggetarian: 'Egg', 'non-veg': 'Non-veg' };
+const RELAX_LABELS: Record<string, string> = { fridge: 'fridge', cookMode: 'cook time', mealType: 'meal type' };
 
-export const esc = (v) => String(v).replace(/[&<>"']/g, (c) =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+export const esc = (v: unknown): string => String(v).replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c);
 
-const pressed = (on) => `aria-pressed="${on ? 'true' : 'false'}"`;
+const pressed = (on: boolean) => `aria-pressed="${on ? 'true' : 'false'}"`;
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /* ---------- icons (24px line icons, currentColor) ---------- */
 
-const ICONS = {
+const ICONS: Record<string, string> = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   snack: '<path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5z"/><path d="M16 10.5h1.5a2.5 2.5 0 0 1 0 5H16M8.5 3.5c-.6.8-.6 1.7 0 2.5M12 3.5c-.6.8-.6 1.7 0 2.5"/>',
   trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
@@ -79,11 +96,11 @@ const ICONS = {
   fresh: '<path d="M12 3c4.5 6 7 9.5 7 12.5a7 7 0 0 1-14 0C5 12.5 7.5 9 12 3z"/>'
 };
 
-export const icon = (name, cls = 'i') =>
-  `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+export const icon = (name: string, cls = 'i'): string =>
+  `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] ?? ''}</svg>`;
 
 /** Indian-style food mark: green dot for veg and vegan, amber for egg, brown triangle for non-veg. */
-function dietMark(diet) {
+function dietMark(diet: string): string {
   if (diet === 'non-veg') {
     return '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="1" width="14" height="14" rx="2.5" fill="none" stroke="#9a3412" stroke-width="1.6"/><path d="M8 4.2l4 6.8H4z" fill="#9a3412"/></svg>';
   }
@@ -92,7 +109,7 @@ function dietMark(diet) {
 }
 
 /** Restarts a one-shot CSS animation class on an element. */
-export function pulse(el, cls) {
+export function pulse(el: HTMLElement | null, cls: string): void {
   if (!el || reducedMotion()) return;
   el.classList.remove(cls);
   void el.offsetWidth;
@@ -104,37 +121,37 @@ export function pulse(el, cls) {
  * Builds a group of toggle buttons once, then only updates aria-pressed. Keeping the
  * same elements lets CSS transitions run (sliding thumbs, ticks) and keeps focus.
  */
-function toggleGroup(el, build, isOn) {
+function toggleGroup(el: HTMLElement, build: () => string, isOn: (v: string) => boolean): void {
   if (!el.dataset.built) {
     el.innerHTML = build();
     el.dataset.built = '1';
   }
-  for (const b of el.querySelectorAll('[data-value]')) b.setAttribute('aria-pressed', String(isOn(b.dataset.value)));
+  for (const b of el.querySelectorAll<HTMLElement>('[data-value]')) b.setAttribute('aria-pressed', String(isOn(b.dataset.value ?? '')));
 }
 
 /** A segmented control with a sliding thumb (see .seg in components.css). */
-function segmented(el, action, options, current) {
-  el.style.setProperty('--n', options.length);
-  el.style.setProperty('--idx', Math.max(0, options.findIndex(([v]) => v === current)));
+function segmented(el: HTMLElement, action: string, options: readonly Option[], current: string | null): void {
+  el.style.setProperty('--n', String(options.length));
+  el.style.setProperty('--idx', String(Math.max(0, options.findIndex(([v]) => v === current))));
   toggleGroup(el, () => options.map(([v, label, sub]) =>
     `<button type="button" data-action="${action}" data-value="${v}" aria-pressed="false">${label}${sub ? `<small>${sub}</small>` : ''}</button>`
   ).join(''), (v) => v === current);
 }
 
-const checkButton = (action, v, label) =>
+const checkButton = (action: string, v: string, label: string) =>
   `<button type="button" class="check" data-action="${action}" data-value="${v}" aria-pressed="false"><span class="box">${icon('check')}</span>${label}</button>`;
 
 /* ---------- preference controls ---------- */
 
-export function renderDiet(el, diet) {
+export function renderDiet(el: HTMLElement, diet: Diet): void {
   segmented(el, 'diet', DIET_OPTIONS, diet);
 }
 
-export function renderCook(el, cookMode) {
+export function renderCook(el: HTMLElement, cookMode: CookMode | null): void {
   segmented(el, 'cook', COOK_OPTIONS, cookMode);
 }
 
-export function renderPhases(el, phase) {
+export function renderPhases(el: HTMLElement, phase: string | null): void {
   const active = phase || 'any';
   toggleGroup(el, () => PHASE_OPTIONS.map(([v, label, sub]) =>
     `<button type="button" class="opt" data-action="phase" data-value="${v}" aria-pressed="false">
@@ -145,25 +162,25 @@ export function renderPhases(el, phase) {
   ).join(''), (v) => v === active);
 }
 
-export function renderNutrients(el, nutrients) {
+export function renderNutrients(el: HTMLElement, nutrients: readonly string[]): void {
   toggleGroup(el, () => NUTRIENT_OPTIONS.map(([v, l]) => checkButton('nutrient', v, l)).join(''),
     (v) => nutrients.includes(v));
 }
 
 /** Allergy and don't-eat checkboxes; each toggles one tag in prefs.avoid. */
-export function renderAvoid(allergyEl, dontEatEl, avoid) {
-  const isOn = (v) => avoid.includes(v);
+export function renderAvoid(allergyEl: HTMLElement, dontEatEl: HTMLElement, avoid: readonly string[]): void {
+  const isOn = (v: string) => avoid.includes(v);
   toggleGroup(allergyEl, () => ALLERGENS.map(([v, l]) => checkButton('avoid', v, l)).join(''), isOn);
   toggleGroup(dontEatEl, () => DONT_EAT.map(([v, l]) => checkButton('avoid', v, l)).join(''), isOn);
 }
 
 /** The one-line summary on the main screen, and the count on the Preferences button. */
-export function renderPrefsSummary(el, countEl, prefs) {
+export function renderPrefsSummary(el: HTMLElement, countEl: HTMLElement, prefs: Prefs): void {
   const phase = PHASE_OPTIONS.find(([v]) => v === (prefs.phase || 'any'));
   const cook = COOK_OPTIONS.find(([v]) => v === prefs.cookMode);
   const avoidNames = [...ALLERGENS, ...DONT_EAT].filter(([v]) => prefs.avoid.includes(v)).map(([, l]) => l.toLowerCase());
   const parts = [
-    prefs.phase ? phase[1] : 'Any day',
+    prefs.phase && phase ? phase[1] : 'Any day',
     cook ? `${cook[1]} cook` : 'Any cook time',
     ...NUTRIENT_OPTIONS.filter(([v]) => prefs.nutrients.includes(v)).map(([, l]) => l),
     prefs.fridgeIngredients.length ? `Fridge: ${prefs.fridgeIngredients.join(', ')}` : '',
@@ -173,13 +190,13 @@ export function renderPrefsSummary(el, countEl, prefs) {
   el.setAttribute('aria-label', `Preferences: ${parts.join(', ')}. Edit`);
 
   const count = (prefs.phase ? 1 : 0) + prefs.nutrients.length + prefs.avoid.length + (prefs.fridgeIngredients.length ? 1 : 0);
-  countEl.textContent = count;
+  countEl.textContent = String(count);
   countEl.hidden = !count;
 }
 
 /* ---------- fridge ---------- */
 
-export function renderFridge(chipsEl, hintEl, fridge, { matches, sample }) {
+export function renderFridge(chipsEl: HTMLElement, hintEl: HTMLElement, fridge: readonly string[], { matches, sample }: { matches: number; sample: boolean }): void {
   chipsEl.innerHTML = fridge.map((item) =>
     `<span class="chip">${esc(item)}<button type="button" data-action="remove-fridge" data-value="${esc(item)}" aria-label="Remove ${esc(item)}">${icon('close')}</button></span>`
   ).join('');
@@ -196,7 +213,7 @@ export function renderFridge(chipsEl, hintEl, fridge, { matches, sample }) {
  * Autocomplete list. `items` are ingredient tags; `term` is highlighted in each.
  * `aliasOf` maps a tag to the name the user typed ("peas" -> "matar"), shown beside it.
  */
-export function renderSuggestions(listEl, inputEl, items, active, term, aliasOf = {}) {
+export function renderSuggestions(listEl: HTMLElement, inputEl: HTMLElement, items: readonly string[], active: number, term: string, aliasOf: Record<string, string> = {}): void {
   const open = items.length > 0;
   listEl.hidden = !open;
   inputEl.setAttribute('aria-expanded', String(open));
@@ -205,7 +222,7 @@ export function renderSuggestions(listEl, inputEl, items, active, term, aliasOf 
     inputEl.removeAttribute('aria-activedescendant');
     return;
   }
-  const mark = (s) => {
+  const mark = (s: string) => {
     const i = s.indexOf(term);
     return i < 0 ? esc(s) : `${esc(s.slice(0, i))}<mark>${esc(s.slice(i, i + term.length))}</mark>${esc(s.slice(i + term.length))}`;
   };
@@ -222,22 +239,32 @@ const RING_R = 52;
 const RING_C = 2 * Math.PI * RING_R;
 
 /** Counts a number up or down to its new value. */
-function countTo(el, to) {
+const frames = new WeakMap<HTMLElement, number>();
+function countTo(el: HTMLElement, to: number): void {
   const from = Number(el.dataset.v ?? to);
-  el.dataset.v = to;
-  cancelAnimationFrame(el._raf);
+  el.dataset.v = String(to);
+  cancelAnimationFrame(frames.get(el) ?? 0);
   if (from === to || reducedMotion()) { el.textContent = String(to); return; }
   const t0 = performance.now();
-  const step = (now) => {
+  const step = (now: number) => {
     const p = Math.min(1, (now - t0) / 700);
     el.textContent = String(Math.round(from + (to - from) * (1 - (1 - p) ** 3)));
-    if (p < 1) el._raf = requestAnimationFrame(step);
+    if (p < 1) frames.set(el, requestAnimationFrame(step));
   };
-  el._raf = requestAnimationFrame(step);
+  frames.set(el, requestAnimationFrame(step));
 }
 
 /** Updates the ring in place so the bar and the number animate between values. */
-export function renderProtein({ ringEl, outEl, statusEl, gapBtn, noteEl, inputEl }, status, note) {
+export interface ProteinEls {
+  ringEl: HTMLElement;
+  outEl: HTMLElement;
+  statusEl: HTMLElement;
+  gapBtn: HTMLButtonElement;
+  noteEl: HTMLElement;
+  inputEl: HTMLInputElement | null;
+}
+
+export function renderProtein({ ringEl, outEl, statusEl, gapBtn, noteEl, inputEl }: ProteinEls, status: ProteinStatus, note: string): void {
   if (!ringEl.querySelector('.bar')) {
     ringEl.innerHTML = `<svg viewBox="0 0 120 120" role="img" aria-labelledby="ring-label">
       <title id="ring-label"></title>
@@ -247,19 +274,20 @@ export function renderProtein({ ringEl, outEl, statusEl, gapBtn, noteEl, inputEl
     </svg>
     <div class="ring-label" aria-hidden="true"><span class="num"></span><small class="of"></small></div>`;
   }
-  const bar = ringEl.querySelector('.bar');
+  const bar = q<SVGCircleElement>(ringEl, '.bar');
   // Set the offset on the next frame so the first fill animates from empty.
   requestAnimationFrame(() => bar.setAttribute('stroke-dashoffset', (RING_C * (1 - status.percent / 100)).toFixed(2)));
   ringEl.classList.toggle('is-met', status.met);
-  countTo(ringEl.querySelector('.num'), status.total);
-  ringEl.querySelector('.of').textContent = `of ${status.target} g`;
-  ringEl.querySelector('title').textContent =
+  countTo(q(ringEl, '.num'), status.total);
+  q(ringEl, '.of').textContent = `of ${status.target} g`;
+  q(ringEl, 'title').textContent =
     `${status.total} of ${status.target} grams protein, ${status.percent} percent`;
   if (status.met && ringEl.dataset.met === 'false') pulse(ringEl, 'celebrate');
   ringEl.dataset.met = String(status.met);
 
   if (inputEl) {
-    const p = ((status.target - inputEl.min) / (inputEl.max - inputEl.min)) * 100;
+    const min = Number(inputEl.min), max = Number(inputEl.max);
+    const p = ((status.target - min) / (max - min)) * 100;
     inputEl.style.setProperty('--p', `${p}%`);
   }
   outEl.textContent = `${status.target} g`;
@@ -274,7 +302,15 @@ export function renderProtein({ ringEl, outEl, statusEl, gapBtn, noteEl, inputEl
 
 /* ---------- meal cards ---------- */
 
-function mealCard(slot, meal, { locked, fridge, isNew, order, newSides }) {
+interface CardOpts {
+  locked: boolean;
+  fridge: readonly string[];
+  isNew: boolean;
+  order: number;
+  newSides: ReadonlySet<string>;
+}
+
+function mealCard(slot: Slot, meal: Meal | undefined, { locked, fridge, isNew, order, newSides }: CardOpts): string {
   const { id: t, label } = slot;
   const slotTag = `<span class="slot">${slotIcon(slot)}${esc(label)}${slot.extra ? `<span class="when">${formatTime(slot.time)}</span>` : ''}</span>`;
   const remove = slot.extra
@@ -329,7 +365,13 @@ function mealCard(slot, meal, { locked, fridge, isNew, order, newSides }) {
  * @param {Set<string>} changed   slots whose dish changed since the last render (animated in)
  * @param {Set<string>} newSides  "slot:sideId" keys of sides added since the last render
  */
-export function renderMeals(el, plan, { slots, locked, fridge, changed = new Set(), newSides = new Set() }) {
+export function renderMeals(el: HTMLElement, plan: Plan, { slots, locked, fridge, changed = new Set(), newSides = new Set() }: {
+  slots: readonly Slot[];
+  locked: readonly SlotId[];
+  fridge: readonly string[];
+  changed?: ReadonlySet<SlotId>;
+  newSides?: ReadonlySet<string>;
+}): void {
   let order = 0;
   el.removeAttribute('aria-busy');
   el.innerHTML = slots.map((slot) => mealCard(slot, plan[slot.id], {
@@ -340,7 +382,7 @@ export function renderMeals(el, plan, { slots, locked, fridge, changed = new Set
 
 /* ---------- "More dishes" rows ---------- */
 
-function altCard(t, label, entry, k, { locked, fridge, fresh }) {
+function altCard(t: SlotId, label: string, entry: Scored, k: number, { locked, fridge, fresh }: { locked: boolean; fridge: readonly string[]; fresh: boolean }): string {
   const r = entry.recipe;
   label = esc(label);
   const hits = matchFridge(r, fridge);
@@ -361,8 +403,8 @@ function altCard(t, label, entry, k, { locked, fridge, fresh }) {
  * @param {{slot: object, current: string, alts: object[]}[]} rows
  * @param {boolean} fresh  the lists changed, so the cards animate in and rows scroll back
  */
-export function renderExplore(el, rows, { locked, fridge, fresh }) {
-  const scrollLeft = Object.fromEntries([...el.querySelectorAll('.rail')].map((r) => [r.dataset.row, r.scrollLeft]));
+export function renderExplore(el: HTMLElement, rows: readonly ExploreRow[], { locked, fridge, fresh }: { locked: readonly SlotId[]; fridge: readonly string[]; fresh: boolean }): void {
+  const scrollLeft: Record<string, number> = Object.fromEntries([...el.querySelectorAll<HTMLElement>('.rail')].map((r) => [r.dataset.row ?? '', r.scrollLeft]));
   el.innerHTML = rows.map(({ slot, current, alts }) => {
     const t = slot.id;
     const label = esc(slot.label);
@@ -380,10 +422,10 @@ export function renderExplore(el, rows, { locked, fridge, fresh }) {
         : '<p class="hint">Nothing else fits these settings.</p>'}
     </div>`;
   }).join('');
-  if (!fresh) for (const r of el.querySelectorAll('.rail')) r.scrollLeft = scrollLeft[r.dataset.row] || 0;
+  if (!fresh) for (const r of el.querySelectorAll<HTMLElement>('.rail')) r.scrollLeft = scrollLeft[r.dataset.row ?? ''] || 0;
 }
 
-export function renderError(el, message) {
+export function renderError(el: HTMLElement, message: string): void {
   el.removeAttribute('aria-busy');
   el.innerHTML = `<p class="error">${esc(message)}</p>`;
 }
@@ -396,10 +438,10 @@ export function renderError(el, message) {
  * @param {{locked: boolean, current: string}} [opts.swapInto]  set when previewing a dish from
  *   the "More dishes" rows: adds a footer button that swaps it into that slot
  */
-export function renderRecipe(dialogEl, meal, fridge, slot, { swapInto = null } = {}) {
+export function renderRecipe(dialogEl: HTMLElement, meal: Meal, fridge: readonly string[], slot: Slot, { swapInto = null }: { swapInto?: { locked: boolean; current: string } | null } = {}): void {
   const r = meal.recipe;
   const label = esc(slot.label);
-  const inFridge = (ing) => matchFridge({ ingredients: [ing] }, fridge).length > 0;
+  const inFridge = (ing: string) => matchFridge({ ingredients: [ing] }, fridge).length > 0;
   const b = meal.breakdown;
   const why = b ? [
     b.phase && 'matches your mood',

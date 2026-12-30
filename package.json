@@ -1,11 +1,26 @@
 {
   "name": "thali-meal-planner",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Mobile-first Indian thali meal planner: diet, fridge and protein-aware daily meals.",
   "private": true,
   "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
-    "start": "npx --yes serve@14 -l 8765 .",
-    "start:dev": "npx --yes browser-sync@3 start --server --port 8766 --files \"*.html\" \"css/**/*.css\" \"js/**/*.js\" \"js/**/*.json\" --no-notify --no-ui"
+    "dev": "npm run dev -w @thali/web",
+    "build": "npm run build -w @thali/web",
+    "preview": "npm run preview -w @thali/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm test --workspaces --if-present",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
   }
 }

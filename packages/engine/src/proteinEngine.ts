@@ -1,5 +1,5 @@
 /**
- * proteinEngine.js
+ * proteinEngine.ts
  * Pure protein tracking and gap closing.
  * - proteinStatus(): totals, gap and a 0–100% progress value for the ring.
  * - closeGap(): swaps the lowest-protein meals for higher-protein ones, then adds
@@ -10,17 +10,32 @@
  * Daily protein counts mains and sides.
  */
 
-import { filterRecipes, allowsDiet, avoidsOk, matchFridge, slotPool } from './filterEngine.js';
-import { scoreRecipe } from './scoringEngine.js';
+import { filterRecipes, allowsDiet, avoidsOk, matchFridge, slotPool } from './filterEngine.ts';
+import { scoreRecipe } from './scoringEngine.ts';
+import type { Meal, Plan, Prefs, Recipe, Rng, Side, SlotId } from './types.ts';
+
+export interface ProteinStatus {
+  total: number;
+  target: number;
+  gap: number;
+  shortfall: number;
+  surplus: number;
+  percent: number;
+  met: boolean;
+}
+
+export type GapChange =
+  | { type: 'swap'; mealType: SlotId; from: string; to: string; gain: number }
+  | { type: 'side'; mealType: SlotId; side: string; gain: number };
 
 /** Protein of one meal: its main recipe plus any sides. */
-export function mealProtein(meal) {
+export function mealProtein(meal: Meal | null | undefined): number {
   if (!meal) return 0;
   return meal.recipe.proteinGrams + (meal.sides || []).reduce((a, s) => a + s.proteinGrams, 0);
 }
 
 /** Daily Protein = every meal of the day, the user's added ones too (sides included). */
-export function dailyProtein(plan) {
+export function dailyProtein(plan: Plan): number {
   return Object.values(plan).reduce((total, meal) => total + mealProtein(meal), 0);
 }
 
@@ -28,7 +43,7 @@ export function dailyProtein(plan) {
  * Progress against the target slider value.
  * gap = target − total (negative when over target); percent is clamped to 0–100.
  */
-export function proteinStatus(plan, target) {
+export function proteinStatus(plan: Plan, target: number): ProteinStatus {
   const total = dailyProtein(plan);
   const gap = target - total;
   const percent = target > 0 ? Math.min(100, Math.max(0, Math.round((total / target) * 100))) : 100;
@@ -49,11 +64,13 @@ export function proteinStatus(plan, target) {
  * cook mode are always kept. Among candidates that close the remaining gap, the best-scored one
  * wins; if none closes it, the best-scored of the highest-protein candidates wins.
  */
-function bestProteinSwap(recipes, prefs, plan, mealType, shortfall, recentIds, rng) {
-  const current = plan[mealType].recipe;
-  const dayMeals = Object.keys(plan).filter((t) => t !== mealType && plan[t]).map((t) => plan[t].recipe);
+function bestProteinSwap(recipes: readonly Recipe[], prefs: Prefs, plan: Plan, mealType: SlotId, shortfall: number, recentIds: readonly string[], rng: Rng): Meal | null {
+  const slot = plan[mealType];
+  if (!slot) return null;
+  const current = slot.recipe;
+  const dayMeals = Object.entries(plan).filter(([t]) => t !== mealType).map(([, m]) => m.recipe);
   const excludeIds = [current.id, ...dayMeals.map((r) => r.id)];
-  const fridgeTiers = prefs.fridgeIngredients?.length ? [prefs.fridgeIngredients, []] : [[]];
+  const fridgeTiers: (readonly string[])[] = prefs.fridgeIngredients?.length ? [prefs.fridgeIngredients, []] : [[]];
 
   for (const fridgeIngredients of fridgeTiers) {
     const { recipes: pool, relaxed } = filterRecipes(recipes, {
@@ -76,11 +93,12 @@ function bestProteinSwap(recipes, prefs, plan, mealType, shortfall, recentIds, r
     const best = shortlist
       .map((r) => scoreRecipe(r, { ...prefs, dayMeals, recentIds }, rng))
       .sort((a, b) => b.score - a.score)[0];
+    if (!best) continue;
     return {
       mealType,
       ...best,
       relaxed,
-      sides: plan[mealType].sides || [],
+      sides: slot.sides || [],
       swappedForProtein: true
     };
   }
@@ -93,7 +111,7 @@ function bestProteinSwap(recipes, prefs, plan, mealType, shortfall, recentIds, r
  * bonus for sides that use a fridge item. Never repeats a side in the day, and never
  * puts two sides of the same group (e.g. two curds) on one meal.
  */
-function pickSide(sides, prefs, meal, mealType, shortfall, usedIds, rng) {
+function pickSide(sides: readonly Side[], prefs: Prefs, meal: Meal, mealType: SlotId, shortfall: number, usedIds: readonly string[], rng: Rng): Side | null {
   const onMeal = meal.sides || [];
   const candidates = sides.filter((s) =>
     allowsDiet(prefs.diet, s.diet) &&
@@ -103,13 +121,13 @@ function pickSide(sides, prefs, meal, mealType, shortfall, usedIds, rng) {
     !onMeal.some((x) => x.group === s.group)
   );
   if (!candidates.length) return null;
-  const value = (s) =>
+  const value = (s: Side) =>
     (s.proteinGrams >= shortfall ? 100 - (s.proteinGrams - shortfall) : s.proteinGrams) +
     (matchFridge(s, prefs.fridgeIngredients || []).length ? 5 : 0) +
     rng();
   return candidates
     .map((s) => ({ s, v: value(s) }))
-    .sort((a, b) => b.v - a.v)[0].s;
+    .sort((a, b) => b.v - a.v)[0]?.s ?? null;
 }
 
 /**
@@ -122,22 +140,24 @@ function pickSide(sides, prefs, meal, mealType, shortfall, usedIds, rng) {
  *
  * For a lighter automatic fit after a shuffle, call with { maxSwaps: 1, maxSidesPerMeal: 1 }.
  *
- * @param {object[]} recipes  recipe library
- * @param {object[]} sides    side library (sides.json)
- * @param {object}   prefs    { diet, avoid, cookMode, phase, nutrients, fridgeIngredients }
- * @param {object}   plan     meal objects keyed by slot: breakfast, lunch, dinner and any added
- * @param {number}   target   protein goal in grams (the slider value)
- * @returns {{plan: object, changes: object[], status: object}}
+ * `plan` holds meals keyed by slot (main meals and any added); `target` is the
+ * protein goal in grams (the slider value).
  */
-export function closeGap(recipes, sides, prefs, plan, target, {
+export function closeGap(recipes: readonly Recipe[], sides: readonly Side[], prefs: Prefs, plan: Plan, target: number, {
   lockedTypes = [],
   recentIds = [],
   maxSwaps = 3,
   maxSidesPerMeal = 2,
   rng = Math.random
-} = {}) {
-  let next = { ...plan };
-  const changes = [];
+}: {
+  lockedTypes?: readonly SlotId[];
+  recentIds?: readonly string[];
+  maxSwaps?: number;
+  maxSidesPerMeal?: number;
+  rng?: Rng;
+} = {}): { plan: Plan; changes: GapChange[]; status: ProteinStatus } {
+  let next: Plan = { ...plan };
+  const changes: GapChange[] = [];
   const shortfall = () => Math.max(0, target - dailyProtein(next));
   const free = Object.keys(next).filter((t) => next[t] && !lockedTypes.includes(t));
 

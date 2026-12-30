@@ -1,39 +1,48 @@
 /**
- * myMeals.js
+ * myDishes.ts
  * The "My dishes" page: add, edit and delete the user's own dishes.
  * The form asks only for a name and meal types; the recipe text is optional. Diet,
  * protein and allergens are guessed from the name (and recipe) by inferEngine, and
  * the user can correct diet and protein.
  */
 
-import { loadLibrary } from '../data/library.js';
-import { loadCustomMeals, saveCustomMeals, newMealId } from '../data/customMeals.js';
-import { buildCustomRecipe, ALLERGENS, DONT_EAT } from '../engine/inferEngine.js';
-import { esc, MEAL_LABELS } from './renderers.js';
+import { loadLibrary } from './data/library.ts';
+import { loadCustomDishes, saveCustomDishes, newDishId } from './data/customDishes.ts';
+import { buildCustomRecipe, ALLERGENS, DONT_EAT } from '@thali/engine';
+import { esc, MEAL_LABELS } from './ui/renderers.ts';
+import { byId as $, reducedMotion } from './ui/dom.ts';
+import type { CustomDish, Diet, MealType, Recipe } from '@thali/engine';
 
-const DIET_LABELS = { vegan: 'Vegan', veg: 'Veg', eggetarian: 'Veg + egg', 'non-veg': 'Non-veg' };
-const TAG_LABELS = Object.fromEntries([...ALLERGENS, ...DONT_EAT]);
+const DIET_LABELS: Record<string, string> = { vegan: 'Vegan', veg: 'Veg', eggetarian: 'Veg + egg', 'non-veg': 'Non-veg' };
+const TAG_LABELS: Record<string, string> = Object.fromEntries([...ALLERGENS, ...DONT_EAT]);
 
-const $ = (id) => document.getElementById(id);
-const form = $('meal-form');
-let meals = loadCustomMeals();
-let vocabulary = [];
-let editingId = null;
-let lastDeleted = null;
+const form = $<HTMLFormElement>('meal-form');
+let meals = loadCustomDishes();
+let vocabulary: string[] = [];
+let editingId: string | null = null;
+let lastDeleted: { meal: CustomDish; index: number } | null = null;
 
 /* ---------- reading the form ---------- */
 
-function readForm() {
-  const name = $('meal-name').value.trim().replace(/\s+/g, ' ');
-  const mealType = [...form.querySelectorAll('input[name="mealType"]:checked')].map((i) => i.value);
-  const diet = form.querySelector('input[name="diet"]:checked')?.value || null;
-  const raw = $('meal-protein').value.trim();
+interface FormValues {
+  name: string;
+  mealType: MealType[];
+  diet: Diet | null;
+  proteinGrams: number | null;
+  recipe: string;
+}
+
+function readForm(): FormValues {
+  const name = $<HTMLInputElement>('meal-name').value.trim().replace(/\s+/g, ' ');
+  const mealType = [...form.querySelectorAll<HTMLInputElement>('input[name="mealType"]:checked')].map((i) => i.value as MealType);
+  const diet = (form.querySelector<HTMLInputElement>('input[name="diet"]:checked')?.value || null) as Diet | null;
+  const raw = $<HTMLInputElement>('meal-protein').value.trim();
   const proteinGrams = raw === '' ? null : Math.round(Number(raw));
-  const recipe = $('meal-recipe').value.trim();
+  const recipe = $<HTMLTextAreaElement>('meal-recipe').value.trim();
   return { name, mealType, diet, proteinGrams, recipe };
 }
 
-function validate({ name, mealType, proteinGrams }) {
+function validate({ name, mealType, proteinGrams }: FormValues): [field: string, message: string] | null {
   if (!name) return ['meal-name', 'Give the dish a name.'];
   if (!mealType.length) return ['mt-breakfast', 'Pick at least one meal it is good for.'];
   if (proteinGrams !== null && !(proteinGrams >= 0 && proteinGrams <= 80)) {
@@ -46,7 +55,7 @@ function validate({ name, mealType, proteinGrams }) {
 
 /* ---------- rendering ---------- */
 
-function describe(recipe) {
+function describe(recipe: Recipe): string {
   const tags = recipe.contains.map((t) => TAG_LABELS[t]);
   return [
     DIET_LABELS[recipe.diet],
@@ -89,7 +98,7 @@ function renderList() {
   }).join('');
 }
 
-function showToast(html) {
+function showToast(html: string): void {
   const t = $('toast');
   t.hidden = !html;
   t.innerHTML = html || '';
@@ -98,7 +107,7 @@ function showToast(html) {
 /* ---------- actions ---------- */
 
 function persist() {
-  if (!saveCustomMeals(meals)) {
+  if (!saveCustomDishes(meals)) {
     showToast('This browser would not save your dishes. Private browsing can block storage.');
   }
 }
@@ -107,33 +116,33 @@ function resetForm() {
   form.reset();
   editingId = null;
   $('form-title').textContent = 'Add a dish';
-  $('save').textContent = 'Save dish';
-  $('cancel-edit').hidden = true;
-  $('more').open = false;
+  $<HTMLButtonElement>('save').textContent = 'Save dish';
+  $<HTMLButtonElement>('cancel-edit').hidden = true;
+  $<HTMLDetailsElement>('more').open = false;
   $('form-error').textContent = '';
   renderGuess();
 }
 
-function startEdit(id) {
+function startEdit(id: string): void {
   const m = meals.find((x) => x.id === id);
   if (!m) return;
   editingId = id;
-  $('meal-name').value = m.name;
-  for (const i of form.querySelectorAll('input[name="mealType"]')) i.checked = m.mealType.includes(i.value);
-  const dietInput = form.querySelector(`input[name="diet"][value="${m.diet || ''}"]`);
+  $<HTMLInputElement>('meal-name').value = m.name;
+  for (const i of form.querySelectorAll<HTMLInputElement>('input[name="mealType"]')) i.checked = m.mealType.includes(i.value as MealType);
+  const dietInput = form.querySelector<HTMLInputElement>(`input[name="diet"][value="${m.diet || ''}"]`);
   if (dietInput) dietInput.checked = true;
-  $('meal-protein').value = Number.isFinite(m.proteinGrams) ? m.proteinGrams : '';
-  $('meal-recipe').value = m.recipe || '';
-  $('more').open = Boolean(m.diet || Number.isFinite(m.proteinGrams));
+  $<HTMLInputElement>('meal-protein').value = typeof m.proteinGrams === 'number' && Number.isFinite(m.proteinGrams) ? String(m.proteinGrams) : '';
+  $<HTMLTextAreaElement>('meal-recipe').value = m.recipe || '';
+  $<HTMLDetailsElement>('more').open = Boolean(m.diet || Number.isFinite(m.proteinGrams));
   $('form-title').textContent = 'Edit dish';
-  $('save').textContent = 'Save changes';
-  $('cancel-edit').hidden = false;
+  $<HTMLButtonElement>('save').textContent = 'Save changes';
+  $<HTMLButtonElement>('cancel-edit').hidden = false;
   renderGuess();
-  $('meal-name').focus();
-  $('meal-name').scrollIntoView({ block: 'center', behavior: 'smooth' });
+  $<HTMLInputElement>('meal-name').focus();
+  $<HTMLInputElement>('meal-name').scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
-function onSubmit(e) {
+function onSubmit(e: SubmitEvent): void {
   e.preventDefault();
   const f = readForm();
   const problem = validate(f);
@@ -153,19 +162,20 @@ function onSubmit(e) {
     });
     showToast(`Saved changes to <b>${esc(f.name)}</b>.`);
   } else {
-    meals = [{ id: newMealId(), ...saved, createdAt: new Date().toISOString() }, ...meals];
+    meals = [{ id: newDishId(), ...saved, createdAt: new Date().toISOString() }, ...meals];
     showToast(`Added <b>${esc(f.name)}</b>. It will show up when you shuffle. <a href="index.html">Go to planner</a>`);
   }
   persist();
   resetForm();
   renderList();
-  $('meal-name').focus();
+  $<HTMLInputElement>('meal-name').focus();
 }
 
-function onListClick(e) {
-  const edit = e.target.closest('[data-edit]');
-  const del = e.target.closest('[data-delete]');
-  if (edit) startEdit(edit.dataset.edit);
+function onListClick(e: MouseEvent): void {
+  const target = e.target as HTMLElement;
+  const edit = target.closest<HTMLElement>('[data-edit]');
+  const del = target.closest<HTMLElement>('[data-delete]');
+  if (edit?.dataset.edit) startEdit(edit.dataset.edit);
   if (del) {
     const i = meals.findIndex((m) => m.id === del.dataset.delete);
     if (i < 0) return;
@@ -175,12 +185,12 @@ function onListClick(e) {
     persist();
     renderList();
     showToast(`Deleted <b>${esc(lastDeleted.meal.name)}</b>. <button type="button" class="link" id="undo-delete">Undo</button>`);
-    $('undo-delete').focus();
+    $<HTMLButtonElement>('undo-delete').focus();
   }
 }
 
-function onToastClick(e) {
-  if (e.target.id !== 'undo-delete' || !lastDeleted) return;
+function onToastClick(e: MouseEvent): void {
+  if ((e.target as HTMLElement).id !== 'undo-delete' || !lastDeleted) return;
   meals.splice(lastDeleted.index, 0, lastDeleted.meal);
   const name = lastDeleted.meal.name;
   lastDeleted = null;
@@ -192,14 +202,14 @@ function onToastClick(e) {
 /** "Add a dish": a clean form, scrolled into view with the name field focused. */
 function focusNewDish() {
   if (editingId) resetForm();
-  $('meal-name').focus({ preventScroll: true });
-  $('meal-name').closest('.card').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  $<HTMLInputElement>('meal-name').focus({ preventScroll: true });
+  $<HTMLInputElement>('meal-name').closest('.card')?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
 }
 
 async function boot() {
   form.addEventListener('submit', onSubmit);
   form.addEventListener('input', () => { $('form-error').textContent = ''; renderGuess(); });
-  $('cancel-edit').addEventListener('click', resetForm);
+  $<HTMLButtonElement>('cancel-edit').addEventListener('click', resetForm);
   $('new-dish').addEventListener('click', focusNewDish);
   $('mine-list').addEventListener('click', onListClick);
   $('toast').addEventListener('click', onToastClick);

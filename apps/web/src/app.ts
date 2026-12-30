@@ -1,29 +1,57 @@
 /**
- * app.js
- * Central state store, actions and event wiring. Business logic lives in js/engine/*,
- * markup in js/ui/renderers.js. Data arrives through js/data/library.js only.
+ * app.ts
+ * Central state store, actions and event wiring. Business logic lives in @thali/engine,
+ * markup in ui/renderers.ts. Data arrives through data/library.ts only.
  *
  * Flow: event -> action (changes `state`) -> render() -> save().
  */
 
-import { loadLibrary } from '../data/library.js';
-import { MEAL_TYPES, allowsDiet, avoidsOk, matchFridge, INGREDIENT_ALIASES } from '../engine/filterEngine.js';
-import { shuffleDay, swapMeal, rankAlternatives, placeRecipe } from '../engine/scoringEngine.js';
-import { closeGap, proteinStatus } from '../engine/proteinEngine.js';
-import * as ui from './renderers.js';
+import {
+  MEAL_TYPES, isMainMeal, allowsDiet, avoidsOk, matchFridge, INGREDIENT_ALIASES,
+  shuffleDay, swapMeal, rankAlternatives, placeRecipe, closeGap, proteinStatus
+} from '@thali/engine';
+import { loadLibrary } from './data/library.ts';
+import * as ui from './ui/renderers.ts';
+import { byId as $, reducedMotion } from './ui/dom.ts';
+import type { Library } from './data/library.ts';
+import type { CookMode, Diet, Plan, Prefs, Side, SlotId, ProteinStatus } from '@thali/engine';
+
+/** A meal the user added to the day. The three main meals are always there. */
+interface ExtraSlot { id: SlotId; name: string; time: string }
+
+interface Snapshot { plan: Plan; locked: SlotId[]; slots: ExtraSlot[] }
+
+interface SavedMeal { recipeId: string; sideIds: string[]; swappedForProtein: boolean; relaxed: string[] }
+
+interface AppState {
+  library: Library;
+  prefs: Prefs;
+  target: number;
+  plan: Plan;
+  slots: ExtraSlot[];
+  locked: SlotId[];
+  recentIds: string[];
+  sampleFridge: boolean;
+  history: Snapshot[];
+  gapNote: string;
+  suggest: { items: string[]; active: number; term: string; aliasOf?: Record<string, string> };
+}
+
+/** An action returns false when it handled its own rendering (e.g. opened a sheet). */
+type Action = (value: string, meal: SlotId, el: HTMLElement) => void | false;
 
 const STORAGE_KEY = 'thali.app.v1';
 const RECENT_LIMIT = 12;
 const HISTORY_LIMIT = 20;
 const SAMPLE_FRIDGE = ['paneer', 'spinach', 'tomato'];
 /** When the three main meals sit in the day, so added meals can be placed between them. */
-const MAIN_TIMES = { breakfast: '08:00', lunch: '13:00', dinner: '20:00' };
+const MAIN_TIMES: Record<string, string> = { breakfast: '08:00', lunch: '13:00', dinner: '20:00' };
 const MAX_EXTRA = 4;
-const SLOT_IDEAS = [['Morning snack', '11:00'], ['Evening snack', '17:30'], ['Post-workout', '18:30'], ['Late night', '22:30']];
+const SLOT_IDEAS: readonly (readonly [name: string, time: string])[] = [['Morning snack', '11:00'], ['Evening snack', '17:30'], ['Post-workout', '18:30'], ['Late night', '22:30']];
 
 /** All app state. Plain data, so it can be saved, restored or synced later. */
-export const state = {
-  library: { recipes: [], sides: [] },
+export const state: AppState = {
+  library: { recipes: [], sides: [], vocabulary: [] },
   prefs: {
     diet: 'eggetarian',
     avoid: [],
@@ -34,7 +62,6 @@ export const state = {
   },
   target: 80,
   plan: {},
-  /** Meals the user added to the day: { id, name, time: "HH:MM" }. The three main meals are always there. */
   slots: [],
   locked: [],
   recentIds: [],
@@ -44,49 +71,53 @@ export const state = {
   suggest: { items: [], active: -1, term: '' }
 };
 
-const $ = (id) => document.getElementById(id);
-let vocabulary = [];
-let lastRenderedIds = {};
-let lastSideKeys = new Set();
+let vocabulary: string[] = [];
+let lastRenderedIds: Record<SlotId, string | undefined> = {};
+let lastSideKeys = new Set<string>();
 let lastAltKey = '';
 
 /* ---------- meal slots ---------- */
 
 /** Every meal of the day in time order: { id, label, time, extra }. Main meals win a tie. */
-function slotList() {
-  const main = MEAL_TYPES.map((id) => ({ id, label: ui.MEAL_LABELS[id], time: MAIN_TIMES[id], extra: false }));
+function slotList(): ui.Slot[] {
+  const main = MEAL_TYPES.map((id) => ({ id, label: ui.MEAL_LABELS[id] ?? id, time: MAIN_TIMES[id] ?? '12:00', extra: false }));
   const extra = state.slots.map((s) => ({ id: s.id, label: s.name, time: s.time, extra: true }));
-  return [...main, ...extra].sort((a, b) => a.time.localeCompare(b.time) || a.extra - b.extra);
+  return [...main, ...extra].sort((a, b) => a.time.localeCompare(b.time) || Number(a.extra) - Number(b.extra));
 }
-const slotIds = () => slotList().map((s) => s.id);
-const slotOf = (id) => slotList().find((s) => s.id === id);
-const validSlot = (s) => s && typeof s.id === 'string' && /^slot_/.test(s.id) &&
-  typeof s.name === 'string' && s.name.trim() && /^([01]\d|2[0-3]):[0-5]\d$/.test(s.time);
+const slotIds = (): SlotId[] => slotList().map((s) => s.id);
+/** The slot for an id; unknown ids get a plain label so a stale button can't crash a render. */
+const slotOf = (id: SlotId): ui.Slot => slotList().find((s) => s.id === id) ?? { id, label: id, time: '12:00', extra: true };
+const validSlot = (s: unknown): s is ExtraSlot => {
+  const x = s as ExtraSlot | null;
+  return !!x && typeof x.id === 'string' && /^slot_/.test(x.id) &&
+    typeof x.name === 'string' && !!x.name.trim() && typeof x.time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(x.time);
+};
 
 /* ---------- persistence ---------- */
 
-function dehydrate(plan) {
-  return Object.fromEntries(Object.keys(plan).filter((t) => plan[t]).map((t) => [t, {
-    recipeId: plan[t].recipe.id,
-    sideIds: plan[t].sides.map((s) => s.id),
-    swappedForProtein: !!plan[t].swappedForProtein,
-    relaxed: plan[t].relaxed || []
+function dehydrate(plan: Plan): Record<SlotId, SavedMeal> {
+  return Object.fromEntries(Object.entries(plan).map(([t, m]) => [t, {
+    recipeId: m.recipe.id,
+    sideIds: m.sides.map((s) => s.id),
+    swappedForProtein: !!m.swappedForProtein,
+    relaxed: m.relaxed || []
   }]));
 }
 
-function hydrate(saved) {
+function hydrate(saved: Record<SlotId, SavedMeal> | undefined): Plan | null {
   const recipes = new Map(state.library.recipes.map((r) => [r.id, r]));
   const sides = new Map(state.library.sides.map((s) => [s.id, s]));
-  const plan = {};
+  const plan: Plan = {};
   for (const t of slotIds()) {
     const m = saved?.[t];
     const recipe = m && recipes.get(m.recipeId);
     const ok = recipe && Array.isArray(m.sideIds) && m.sideIds.every((id) => sides.has(id));
-    if (!ok && MEAL_TYPES.includes(t)) return null;
+    if (!ok && isMainMeal(t)) return null;
     if (!ok) continue; // an added meal with no saved dish is filled on boot
     plan[t] = {
-      mealType: t, recipe, sides: m.sideIds.map((id) => sides.get(id)),
-      swappedForProtein: !!m.swappedForProtein, relaxed: m.relaxed || [], breakdown: null
+      mealType: t, recipe, sides: m.sideIds.map((id) => sides.get(id) as Side),
+      swappedForProtein: !!m.swappedForProtein, relaxed: (m.relaxed || []) as Plan[string]['relaxed'],
+      score: 0, breakdown: null, fridgeHits: [], nutrientHits: []
     };
   }
   return plan;
@@ -101,9 +132,9 @@ function save() {
   } catch { /* storage unavailable: the app still works for this visit */ }
 }
 
-function restore() {
+function restore(): void {
   let s;
-  try { s = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch { return; }
+  try { s = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'); } catch { return; }
   if (!s || typeof s !== 'object') return;
   if (s.prefs) state.prefs = { ...state.prefs, ...s.prefs };
   if (!Array.isArray(state.prefs.avoid)) state.prefs.avoid = [];
@@ -114,7 +145,7 @@ function restore() {
   const plan = hydrate(s.plan);
   if (plan) {
     state.plan = plan;
-    state.locked = (s.locked || []).filter((t) => plan[t]);
+    state.locked = (Array.isArray(s.locked) ? s.locked : []).filter((t: unknown): t is SlotId => typeof t === 'string' && !!plan[t]);
   }
 }
 
@@ -125,8 +156,8 @@ function record() {
   if (state.history.length > HISTORY_LIMIT) state.history.shift();
 }
 
-function remember(plan) {
-  const ids = Object.values(plan).filter(Boolean).map((m) => m.recipe.id);
+function remember(plan: Plan): void {
+  const ids = Object.values(plan).map((m) => m.recipe.id);
   state.recentIds = [...state.recentIds.filter((id) => !ids.includes(id)), ...ids].slice(-RECENT_LIMIT);
 }
 
@@ -140,7 +171,7 @@ function shuffle() {
   remember(state.plan);
 }
 
-function gapAdvice(status) {
+function gapAdvice(status: ProteinStatus): string {
   const tips = [];
   if (state.prefs.avoid.length) tips.push('fewer avoided items');
   if (state.prefs.diet !== 'non-veg') tips.push('a wider diet');
@@ -150,13 +181,13 @@ function gapAdvice(status) {
   return `Still ${status.shortfall} g short with these settings. Try ${tips.join(', ')}.`;
 }
 
-function setPrefs(patch) {
+function setPrefs(patch: Partial<Prefs>): void {
   record();
   state.prefs = { ...state.prefs, ...patch };
   shuffle();
 }
 
-function addFridge(raw) {
+function addFridge(raw: string[]): void {
   const items = raw.map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (!items.length) return;
   record();
@@ -166,7 +197,7 @@ function addFridge(raw) {
   shuffle();
 }
 
-const actions = {
+const actions: Record<string, Action> = {
   shuffle() { record(); shuffle(); },
   'close-gap'() {
     record();
@@ -182,7 +213,7 @@ const actions = {
   },
   diet(v) {
     record();
-    state.prefs = { ...state.prefs, diet: v };
+    state.prefs = { ...state.prefs, diet: v as Diet };
     state.locked = state.locked.filter((t) => allowsDiet(v, state.plan[t].recipe.diet));
     shuffle();
   },
@@ -197,7 +228,7 @@ const actions = {
       m && { ...m, sides: m.sides.filter((s) => avoidsOk(s, avoid)) }]));
     shuffle();
   },
-  cook(v) { setPrefs({ cookMode: v }); },
+  cook(v) { setPrefs({ cookMode: v as CookMode }); },
   phase(v) { setPrefs({ phase: v === 'any' ? null : v }); },
   nutrient(v) {
     const n = state.prefs.nutrients;
@@ -219,7 +250,7 @@ const actions = {
     state.plan = placeRecipe(state.library.recipes, state.prefs, state.plan, t, id, { recentIds: state.recentIds });
     remember(state.plan);
   },
-  'open-prefs'(_, __, el) { openSheet($('prefs'), el); return false; },
+  'open-prefs'(_, __, el) { openSheet($<HTMLDialogElement>('prefs'), el); return false; },
   'open-add-slot'(_, __, el) { openAddSlot(el); return false; },
   'remove-slot'(_, t) {
     if (!state.slots.some((s) => s.id === t)) return false;
@@ -245,16 +276,18 @@ const actions = {
     state.prefs = { ...state.prefs, fridgeIngredients: [] };
     shuffle();
   },
-  'pick-suggestion'(v) {
-    const input = $('fridge-input');
-    // Keep anything typed before the last comma: "paneer, toma" + tomato adds both.
-    const earlier = input.value.split(',').slice(0, -1);
-    input.value = '';
-    closeSuggestions();
-    addFridge([...earlier, v]);
-    input.focus();
-  }
+  'pick-suggestion'(v) { pickSuggestion(v); }
 };
+
+function pickSuggestion(v: string): void {
+  const input = $<HTMLInputElement>('fridge-input');
+  // Keep anything typed before the last comma: "paneer, toma" + tomato adds both.
+  const earlier = input.value.split(',').slice(0, -1);
+  input.value = '';
+  closeSuggestions();
+  addFridge([...earlier, v]);
+  input.focus();
+}
 
 /* ---------- render ---------- */
 
@@ -281,75 +314,76 @@ function render() {
     matches: allowed.filter((r) => matchFridge(r, prefs.fridgeIngredients).length).length,
     sample: state.sampleFridge
   });
-  $('target').value = state.target;
+  $<HTMLInputElement>('target').value = String(state.target);
   ui.renderProtein(proteinEls(), status, state.gapNote);
   ui.renderMeals($('meals'), plan, { slots, locked, fridge: prefs.fridgeIngredients, changed, newSides });
-  $('open-add-slot').disabled = state.slots.length >= MAX_EXTRA;
-  $('open-add-slot').title = state.slots.length >= MAX_EXTRA ? `Up to ${MAX_EXTRA} added meals` : '';
+  $<HTMLButtonElement>('open-add-slot').disabled = state.slots.length >= MAX_EXTRA;
+  $<HTMLButtonElement>('open-add-slot').title = state.slots.length >= MAX_EXTRA ? `Up to ${MAX_EXTRA} added meals` : '';
   const rows = exploreRows(plan, prefs, slots);
   const altKey = rows.map((r) => r.alts.map((a) => a.recipe.id).join()).join('|');
   ui.renderExplore($('explore'), rows, { locked, fridge: prefs.fridgeIngredients, fresh: altKey !== lastAltKey });
   lastAltKey = altKey;
   $('meals-meta').textContent = `${allowed.length} recipes fit your diet · ${status.total} g protein today`;
   $('prefs-match').textContent = `${allowed.length} recipes match`;
-  $('undo').disabled = !state.history.length;
+  $<HTMLButtonElement>('undo').disabled = !state.history.length;
   save();
 }
 
 const proteinEls = () => ({
   ringEl: $('ring'), outEl: $('target-out'), statusEl: $('protein-status'),
-  gapBtn: $('close-gap'), noteEl: $('gap-note'), inputEl: $('target')
+  gapBtn: $<HTMLButtonElement>('close-gap'), noteEl: $('gap-note'), inputEl: $<HTMLInputElement>('target')
 });
 
 /** After a re-render, put focus back on the control the user pressed. */
-function refocus(key) {
+function refocus(key: { action: string; value?: string; meal?: SlotId }): void {
   if (!key) return;
   const sel = `[data-action="${key.action}"]` +
     (key.value != null ? `[data-value="${CSS.escape(key.value)}"]` : '') +
     (key.meal ? `[data-meal="${key.meal}"]` : '');
-  const el = document.querySelector(sel);
+  const el = document.querySelector<HTMLButtonElement>(sel);
   if (el && !el.disabled) el.focus();
-  else if (key.meal) $(`meal-${key.meal}`)?.querySelector('button:not([disabled])')?.focus();
+  else if (key.meal) document.getElementById(`meal-${key.meal}`)?.querySelector<HTMLElement>('button:not([disabled])')?.focus();
 }
 
 /* ---------- sheets (recipe and preferences) ---------- */
 
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** The control that opened each sheet, so focus can go back to it on close. */
+const openers = new WeakMap<HTMLDialogElement, HTMLElement | null>();
 
-function openSheet(dialog, opener) {
-  dialog._opener = opener;
+function openSheet(dialog: HTMLDialogElement, opener: HTMLElement | null): void {
+  openers.set(dialog, opener);
   dialog.classList.remove('closing');
   dialog.showModal();
 }
 
 /** Plays the slide-out animation, then closes. Focus returns to the opener on 'close'. */
-function closeSheet(dialog) {
+function closeSheet(dialog: HTMLDialogElement): void {
   if (!dialog.open || dialog.classList.contains('closing')) return;
   if (reducedMotion()) { dialog.close(); return; }
   dialog.classList.add('closing');
   const done = () => { clearTimeout(timer); dialog.classList.remove('closing'); dialog.close(); };
   const timer = setTimeout(done, 400);
-  dialog.addEventListener('animationend', function onEnd(e) {
+  dialog.addEventListener('animationend', function onEnd(e: AnimationEvent) {
     if (e.target !== dialog) return;
     dialog.removeEventListener('animationend', onEnd);
     done();
   });
 }
 
-function wireSheet(dialog) {
+function wireSheet(dialog: HTMLDialogElement): void {
   dialog.addEventListener('click', (e) => {
-    if (e.target === dialog || e.target.closest('[data-close]')) closeSheet(dialog);
+    if (e.target === dialog || (e.target as HTMLElement).closest('[data-close]')) closeSheet(dialog);
   });
   dialog.addEventListener('cancel', (e) => { e.preventDefault(); closeSheet(dialog); });
-  dialog.addEventListener('close', () => { dialog._opener?.focus(); dialog._opener = null; });
+  dialog.addEventListener('close', () => { openers.get(dialog)?.focus(); openers.delete(dialog); });
 }
 
 /**
  * The "More dishes" rows. A dish shown in an earlier row is skipped in later rows,
  * so the three rows differ, unless that would leave a row with fewer than 4.
  */
-function exploreRows(plan, prefs, slots) {
-  const shown = [];
+function exploreRows(plan: Plan, prefs: Prefs, slots: readonly ui.Slot[]): ui.ExploreRow[] {
+  const shown: string[] = [];
   return slots.map((slot) => {
     const t = slot.id;
     const opts = { recentIds: state.recentIds };
@@ -361,45 +395,45 @@ function exploreRows(plan, prefs, slots) {
 }
 
 /** Opens the recipe of a dish from the "More dishes" rows, with a Swap button. */
-function openPreview(id, t, opener) {
+function openPreview(id: string, t: SlotId, opener: HTMLElement | null): void {
   const entry = rankAlternatives(state.library.recipes, state.prefs, state.plan, t, { recentIds: state.recentIds, limit: 50 })
     .find((a) => a.recipe.id === id);
   if (!entry) return;
-  const dialog = $('recipe');
-  ui.renderRecipe(dialog, { mealType: t, ...entry, sides: [] }, state.prefs.fridgeIngredients, slotOf(t), {
+  const dialog = $<HTMLDialogElement>('recipe');
+  ui.renderRecipe(dialog, { mealType: t, ...entry, relaxed: [], sides: [] }, state.prefs.fridgeIngredients, slotOf(t), {
     swapInto: { locked: state.locked.includes(t), current: state.plan[t]?.recipe.name || '' }
   });
   openSheet(dialog, opener);
 }
 
-function openRecipe(t, opener) {
+function openRecipe(t: SlotId, opener: HTMLElement | null): void {
   const meal = state.plan[t];
   if (!meal) return;
-  const dialog = $('recipe');
+  const dialog = $<HTMLDialogElement>('recipe');
   ui.renderRecipe(dialog, meal, state.prefs.fridgeIngredients, slotOf(t));
   openSheet(dialog, opener);
 }
 
 /* ---------- add a meal ---------- */
 
-function openAddSlot(opener) {
+function openAddSlot(opener: HTMLElement | null): void {
   const taken = new Set(state.slots.map((s) => s.name.toLowerCase()));
   const ideas = SLOT_IDEAS.filter(([n]) => !taken.has(n.toLowerCase()));
-  $('slot-name').value = '';
-  $('slot-time').value = (ideas.find(([n]) => n === 'Evening snack') || ideas[0] || SLOT_IDEAS[1])[1];
+  $<HTMLInputElement>('slot-name').value = '';
+  $<HTMLInputElement>('slot-time').value = (ideas.find(([n]) => n === 'Evening snack') || ideas[0] || SLOT_IDEAS[1])[1];
   $('slot-error').textContent = '';
   $('slot-ideas').innerHTML = ideas.map(([n, time]) =>
     `<button type="button" class="pill" data-idea="${ui.esc(n)}" data-time="${time}">${ui.esc(n)} <span class="muted">${ui.formatTime(time)}</span></button>`
   ).join('');
-  openSheet($('add-slot'), opener);
-  $('slot-name').focus();
+  openSheet($<HTMLDialogElement>('add-slot'), opener);
+  $<HTMLInputElement>('slot-name').focus();
 }
 
-function addSlot(e) {
+function addSlot(e: SubmitEvent): void {
   e.preventDefault();
-  const name = $('slot-name').value.trim().replace(/\s+/g, ' ');
-  const time = $('slot-time').value;
-  const fail = (id, msg) => { $('slot-error').textContent = msg; $(id).focus(); };
+  const name = $<HTMLInputElement>('slot-name').value.trim().replace(/\s+/g, ' ');
+  const time = $<HTMLInputElement>('slot-time').value;
+  const fail = (id: string, msg: string) => { $('slot-error').textContent = msg; $(id).focus(); };
   if (!name) return fail('slot-name', 'Give this meal a name.');
   if (!time) return fail('slot-time', 'Pick a time.');
   const clash = slotList().find((s) => s.label.toLowerCase() === name.toLowerCase());
@@ -412,24 +446,24 @@ function addSlot(e) {
   state.plan = swapMeal(state.library.recipes, state.prefs, state.plan, id, { recentIds: state.recentIds });
   remember(state.plan);
   state.gapNote = '';
-  closeSheet($('add-slot'));
+  closeSheet($<HTMLDialogElement>('add-slot'));
   render();
   const card = $(`meal-${id}`);
-  $('add-slot')._opener = card.querySelector('[data-action="recipe"]') || $('open-add-slot');
+  openers.set($<HTMLDialogElement>('add-slot'), card.querySelector<HTMLElement>('[data-action="recipe"]') || $<HTMLButtonElement>('open-add-slot'));
   card.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'center' });
 }
 
 /* ---------- fridge autocomplete ---------- */
 
 function updateSuggestions() {
-  const input = $('fridge-input');
-  const term = input.value.split(',').pop().trim().toLowerCase();
+  const input = $<HTMLInputElement>('fridge-input');
+  const term = (input.value.split(',').pop() ?? '').trim().toLowerCase();
   const have = new Set(state.sampleFridge ? [] : state.prefs.fridgeIngredients);
-  let items = [];
-  const aliasOf = {};
+  let items: string[] = [];
+  const aliasOf: Record<string, string> = {};
   if (term) {
     const pool = vocabulary.filter((g) => !have.has(g));
-    const starts = (w) => w.startsWith(term) || w.includes(` ${term}`);
+    const starts = (w: string) => w.startsWith(term) || w.includes(` ${term}`);
     // Hindi and other names ("matar", "green peas") point at the tag the recipes use ("peas").
     for (const [alias, tag] of Object.entries(INGREDIENT_ALIASES)) {
       if (starts(alias) && !starts(tag) && pool.includes(tag) && !aliasOf[tag]) aliasOf[tag] = alias;
@@ -446,10 +480,10 @@ function updateSuggestions() {
 
 function closeSuggestions() {
   state.suggest = { items: [], active: -1, term: '' };
-  ui.renderSuggestions($('fridge-suggest'), $('fridge-input'), [], -1, '');
+  ui.renderSuggestions($('fridge-suggest'), $<HTMLInputElement>('fridge-input'), [], -1, '');
 }
 
-function onFridgeKey(e) {
+function onFridgeKey(e: KeyboardEvent): void {
   const s = state.suggest;
   if (!s.items.length) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -457,12 +491,12 @@ function onFridgeKey(e) {
     // Cycle through -1 (the typed text) and 0..n-1 (the suggestions).
     const next = s.active + (e.key === 'ArrowDown' ? 1 : -1);
     s.active = next >= s.items.length ? -1 : next < -1 ? s.items.length - 1 : next;
-    ui.renderSuggestions($('fridge-suggest'), e.target, s.items, s.active, s.term, s.aliasOf);
+    ui.renderSuggestions($('fridge-suggest'), e.target as HTMLInputElement, s.items, s.active, s.term, s.aliasOf);
   } else if (e.key === 'Enter') {
     const choice = chosenSuggestion();
     if (!choice) return; // an exact ingredient was typed: the form adds it as is
     e.preventDefault();
-    actions['pick-suggestion'](choice);
+    pickSuggestion(choice);
     render();
   } else if (e.key === 'Escape') {
     e.preventDefault(); // close the list only, not the Preferences panel
@@ -474,28 +508,29 @@ function onFridgeKey(e) {
  * The suggestion Enter or Add should use: the highlighted one, else the top one.
  * Null when nothing is listed or the typed text is already a known ingredient.
  */
-function chosenSuggestion() {
+function chosenSuggestion(): string | null {
   const s = state.suggest;
   if (!s.items.length) return null;
-  if (s.active >= 0) return s.items[s.active];
-  return vocabulary.includes(s.term) ? null : s.items[0];
+  if (s.active >= 0) return s.items[s.active] ?? null;
+  return vocabulary.includes(s.term) ? null : s.items[0] ?? null;
 }
 
 /* ---------- wiring ---------- */
 
-function onClick(e) {
-  const el = e.target.closest('[data-action]');
+function onClick(e: MouseEvent): void {
+  const target = e.target as HTMLElement;
+  const el = target.closest<HTMLButtonElement>('[data-action]');
   if (!el) {
     // A tap anywhere else on a meal card opens its recipe.
-    if (e.target.closest('button, a, input')) return;
-    const card = e.target.closest('.meal[data-meal]');
-    if (card) openRecipe(card.dataset.meal, card.querySelector('[data-action="recipe"]'));
-    const alt = e.target.closest('.alt[data-alt]');
-    if (alt) openPreview(alt.dataset.alt, alt.dataset.meal, alt.querySelector('[data-action="use-alt"]'));
+    if (target.closest('button, a, input')) return;
+    const card = target.closest<HTMLElement>('.meal[data-meal]');
+    if (card?.dataset.meal) openRecipe(card.dataset.meal, card.querySelector<HTMLElement>('[data-action="recipe"]'));
+    const alt = target.closest<HTMLElement>('.alt[data-alt]');
+    if (alt?.dataset.alt && alt.dataset.meal) openPreview(alt.dataset.alt, alt.dataset.meal, alt.querySelector<HTMLElement>('[data-action="use-alt"]'));
     return;
   }
   if (el.disabled || !state.library.recipes.length) return;
-  const { action, value, meal } = el.dataset;
+  const { action = '', value = '', meal = '' } = el.dataset;
   const fn = actions[action];
   if (!fn) return;
   if (action !== 'close-gap') state.gapNote = '';
@@ -505,15 +540,15 @@ function onClick(e) {
   if (action === 'use-alt') {
     // Show the dish landing in its slot.
     const card = $(`meal-${meal}`);
-    card.querySelector('[data-action="recipe"]').focus({ preventScroll: true });
+    card.querySelector<HTMLElement>('[data-action="recipe"]')?.focus({ preventScroll: true });
     card.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'center' });
     ui.pulse(card, 'flash');
     return;
   }
-  if (action === 'remove-slot') { $('open-add-slot').focus(); return; }
-  refocus({ action, value, meal });
+  if (action === 'remove-slot') { $<HTMLButtonElement>('open-add-slot').focus(); return; }
+  refocus({ action, value: el.dataset.value, meal: el.dataset.meal });
   if (action === 'shuffle') {
-    ui.pulse($('shuffle'), 'rolling');
+    ui.pulse($<HTMLButtonElement>('shuffle'), 'rolling');
     for (const t of state.locked) ui.pulse($(`meal-${t}`), 'nudge');
   }
 }
@@ -521,7 +556,7 @@ function onClick(e) {
 function wire() {
   document.addEventListener('click', onClick);
 
-  const target = $('target');
+  const target = $<HTMLInputElement>('target');
   target.addEventListener('input', () => {
     state.target = Number(target.value);
     state.gapNote = '';
@@ -529,16 +564,16 @@ function wire() {
   });
   target.addEventListener('change', save);
 
-  const input = $('fridge-input');
+  const input = $<HTMLInputElement>('fridge-input');
   input.addEventListener('input', updateSuggestions);
   input.addEventListener('keydown', onFridgeKey);
   input.addEventListener('blur', () => setTimeout(closeSuggestions, 0));
   // Keep focus in the input while tapping a suggestion.
   $('fridge-suggest').addEventListener('pointerdown', (e) => e.preventDefault());
-  $('fridge-form').addEventListener('submit', (e) => {
+  $<HTMLFormElement>('fridge-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const choice = chosenSuggestion();
-    if (choice) { actions['pick-suggestion'](choice); render(); return; }
+    if (choice) { pickSuggestion(choice); render(); return; }
     const raw = input.value.split(',');
     input.value = '';
     closeSuggestions();
@@ -549,23 +584,23 @@ function wire() {
 
   // Arrow buttons on the "More dishes" rows.
   $('explore').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-scroll]');
+    const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-scroll]');
     if (!btn) return;
     const rail = document.querySelector(`.rail[data-row="${btn.dataset.row}"]`);
     rail?.scrollBy({ left: Number(btn.dataset.scroll) * rail.clientWidth * 0.85, behavior: reducedMotion() ? 'auto' : 'smooth' });
   });
 
-  wireSheet($('recipe'));
-  wireSheet($('prefs'));
-  wireSheet($('add-slot'));
-  $('add-slot-form').addEventListener('submit', addSlot);
+  wireSheet($<HTMLDialogElement>('recipe'));
+  wireSheet($<HTMLDialogElement>('prefs'));
+  wireSheet($<HTMLDialogElement>('add-slot'));
+  $<HTMLFormElement>('add-slot-form').addEventListener('submit', addSlot);
   $('slot-ideas').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-idea]');
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-idea]');
     if (!b) return;
-    $('slot-name').value = b.dataset.idea;
-    $('slot-time').value = b.dataset.time;
+    $<HTMLInputElement>('slot-name').value = b.dataset.idea ?? '';
+    $<HTMLInputElement>('slot-time').value = b.dataset.time ?? '';
     $('slot-error').textContent = '';
-    $('slot-name').focus();
+    $<HTMLInputElement>('slot-name').focus();
   });
 
   const bar = $('appbar');
@@ -578,7 +613,7 @@ async function boot() {
   try {
     state.library = await loadLibrary();
   } catch (err) {
-    ui.renderError($('meals'), `Couldn't load recipes (${err.message}). Open the app through a web server, not as a file.`);
+    ui.renderError($('meals'), `Couldn't load recipes (${err instanceof Error ? err.message : String(err)}). Open the app through a web server, not as a file.`);
     return;
   }
   vocabulary = state.library.vocabulary;
