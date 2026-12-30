@@ -10,7 +10,7 @@
  * (`sides` starts empty; proteinEngine adds side objects to it.)
  */
 
-import { MEAL_TYPES, filterRecipes, matchFridge } from './filterEngine.js';
+import { MEAL_TYPES, filterRecipes, matchFridge, slotPool } from './filterEngine.js';
 
 export const WEIGHTS = Object.freeze({
   randomMax: 2,  // base score: Math.random() * 2
@@ -22,6 +22,13 @@ export const WEIGHTS = Object.freeze({
 });
 
 export const TOP_FRACTION = 0.35;
+
+/**
+ * Chance that a slot goes to one of the user's own meals when one fits it. A score
+ * bonus is not enough: their ingredients are only guessed, so built-in dishes that
+ * match the fridge would always outrank them among 150+ recipes.
+ */
+export const OWN_MEAL_CHANCE = 0.3;
 
 /**
  * Scores one recipe.
@@ -74,7 +81,7 @@ export function pickFromTop(ranked, rng = Math.random) {
  * Chooses one meal for a slot.
  * @param {object[]} recipes  the recipe library
  * @param {string}   mealType
- * @param {object}   prefs    { diet, cookMode, phase, nutrients, fridgeIngredients }
+ * @param {object}   prefs    { diet, avoid, cookMode, phase, nutrients, fridgeIngredients }
  * @param {object}  [opts]    { dayMeals, recentIds, excludeIds, rng }
  * @returns {object|null} a meal object, or null only if the diet has no recipes left
  */
@@ -86,35 +93,40 @@ export function pickMeal(recipes, mealType, prefs, {
 } = {}) {
   const { recipes: pool, relaxed } = filterRecipes(recipes, {
     diet: prefs.diet,
-    mealType,
+    mealType: slotPool(mealType),
     cookMode: prefs.cookMode,
     fridgeIngredients: prefs.fridgeIngredients,
+    avoid: prefs.avoid,
     excludeIds: [...excludeIds, ...dayMeals.map((m) => m.id)]
   });
-  const ranked = rankRecipes(pool, { ...prefs, dayMeals, recentIds }, rng);
+  const own = pool.filter((r) => r.custom);
+  const useOwn = own.length > 0 && own.length < pool.length && rng() < OWN_MEAL_CHANCE;
+  const ranked = rankRecipes(useOwn ? own : pool, { ...prefs, dayMeals, recentIds }, rng);
   const pick = pickFromTop(ranked, rng);
   return pick && { mealType, ...pick, relaxed, sides: [] };
 }
 
 /**
- * Builds a day of three unique meals.
+ * Builds a day of unique meals, one per slot.
  * @param {object[]} recipes
  * @param {object}   prefs
  * @param {object}  [opts]
- * @param {object}  [opts.locked]     meal objects to keep, keyed by meal type
+ * @param {string[]}[opts.slots]      slot ids in time order (default: the three main meals)
+ * @param {object}  [opts.locked]     meal objects to keep, keyed by slot
  * @param {string[]}[opts.recentIds]
  * @param {() => number} [opts.rng]
  * @returns {{breakfast: object, lunch: object, dinner: object}}
  */
-export function planDay(recipes, prefs, { locked = {}, recentIds = [], rng = Math.random } = {}) {
-  const plan = {};
-  for (const t of MEAL_TYPES) if (locked[t]) plan[t] = locked[t];
-  for (const t of MEAL_TYPES) {
-    if (plan[t]) continue;
-    const dayMeals = Object.values(plan).filter(Boolean).map((m) => m.recipe);
-    plan[t] = pickMeal(recipes, t, prefs, { dayMeals, recentIds, rng });
+export function planDay(recipes, prefs, { slots = MEAL_TYPES, locked = {}, recentIds = [], rng = Math.random } = {}) {
+  const chosen = {};
+  for (const t of slots) if (locked[t]) chosen[t] = locked[t];
+  for (const t of slots) {
+    if (chosen[t]) continue;
+    const dayMeals = Object.values(chosen).filter(Boolean).map((m) => m.recipe);
+    chosen[t] = pickMeal(recipes, t, prefs, { dayMeals, recentIds, rng });
   }
-  return plan;
+  // Keys in slot (time) order.
+  return Object.fromEntries(slots.map((t) => [t, chosen[t]]));
 }
 
 /**
@@ -123,6 +135,7 @@ export function planDay(recipes, prefs, { locked = {}, recentIds = [], rng = Mat
  * @param {string[]} [opts.lockedTypes] meal types to keep, e.g. ['lunch']
  */
 export function shuffleDay(recipes, prefs, currentPlan = {}, {
+  slots = Object.keys(currentPlan).length ? Object.keys(currentPlan) : MEAL_TYPES,
   lockedTypes = [],
   recentIds = [],
   rng = Math.random
@@ -130,16 +143,16 @@ export function shuffleDay(recipes, prefs, currentPlan = {}, {
   const locked = Object.fromEntries(
     lockedTypes.filter((t) => currentPlan[t]).map((t) => [t, currentPlan[t]])
   );
-  const current = MEAL_TYPES.map((t) => currentPlan[t]?.recipe.id).filter(Boolean);
-  return planDay(recipes, prefs, { locked, recentIds: [...recentIds, ...current], rng });
+  const current = Object.values(currentPlan).filter(Boolean).map((m) => m.recipe.id);
+  return planDay(recipes, prefs, { slots, locked, recentIds: [...recentIds, ...current], rng });
 }
 
-/** Replaces one meal with a different recipe, keeping the other two. */
+/** Replaces one meal with a different recipe, keeping the others. */
 export function swapMeal(recipes, prefs, currentPlan, mealType, {
   recentIds = [],
   rng = Math.random
 } = {}) {
-  const dayMeals = MEAL_TYPES
+  const dayMeals = Object.keys(currentPlan)
     .filter((t) => t !== mealType && currentPlan[t])
     .map((t) => currentPlan[t].recipe);
   const currentId = currentPlan[mealType]?.recipe.id;
@@ -150,4 +163,39 @@ export function swapMeal(recipes, prefs, currentPlan, mealType, {
     rng
   });
   return { ...currentPlan, [mealType]: next ?? currentPlan[mealType] };
+}
+
+/** A fixed mid-value in place of the random part, so a ranked list stays put between renders. */
+const STEADY = () => 0.5;
+
+/**
+ * Other good dishes for one slot, best first, for the "More dishes" rows.
+ * Uses the same filters and scoring as the plan, but the fridge only boosts (it
+ * doesn't filter) so there is more to explore. Today's dishes are left out.
+ * @returns {object[]} scored entries: { recipe, score, breakdown, fridgeHits, nutrientHits }
+ */
+export function rankAlternatives(recipes, prefs, plan, mealType, { recentIds = [], excludeIds = [], limit = 8 } = {}) {
+  const today = Object.values(plan).filter(Boolean).map((m) => m.recipe);
+  const { recipes: pool } = filterRecipes(recipes, {
+    diet: prefs.diet,
+    mealType: slotPool(mealType),
+    cookMode: prefs.cookMode,
+    fridgeIngredients: [],
+    avoid: prefs.avoid,
+    excludeIds: [...today.map((r) => r.id), ...excludeIds]
+  });
+  const dayMeals = today.filter((r) => r.id !== plan[mealType]?.recipe.id);
+  return rankRecipes(pool, { ...prefs, dayMeals, recentIds }, STEADY).slice(0, limit);
+}
+
+/**
+ * Puts a chosen recipe into one slot. The slot's sides are cleared; the other
+ * meals are untouched. Returns the plan unchanged if the recipe is unknown.
+ */
+export function placeRecipe(recipes, prefs, plan, mealType, recipeId, { recentIds = [] } = {}) {
+  const recipe = recipes.find((r) => r.id === recipeId);
+  if (!recipe) return plan;
+  const dayMeals = Object.keys(plan).filter((t) => t !== mealType).map((t) => plan[t]?.recipe).filter(Boolean);
+  const scored = scoreRecipe(recipe, { ...prefs, dayMeals, recentIds }, STEADY);
+  return { ...plan, [mealType]: { mealType, ...scored, relaxed: [], sides: [] } };
 }

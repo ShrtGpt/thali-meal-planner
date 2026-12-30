@@ -6,6 +6,14 @@
  */
 
 export const MEAL_TYPES = ['breakfast', 'lunch', 'dinner'];
+export const SNACK = 'snack';
+
+/**
+ * The recipe meal type a plan slot draws from. A plan always has the three main
+ * meals; any other slot is one the user added (e.g. "Evening snack" at 5:30 pm),
+ * and those draw from snack dishes.
+ */
+export const slotPool = (slot) => (MEAL_TYPES.includes(slot) ? slot : SNACK);
 
 /** Diet modes, each one including every mode before it. */
 export const DIET_MODES = ['vegan', 'veg', 'eggetarian', 'non-veg'];
@@ -24,9 +32,21 @@ export function allowsDiet(mode, recipeDiet) {
   return recipeDiet in DIET_RANK && DIET_RANK[recipeDiet] <= DIET_RANK[mode];
 }
 
-/** True when a recipe's cook mode fits the selected one. A null mode allows all. */
+/**
+ * True when an item (recipe or side) contains none of the avoided tags.
+ * Tags (allergens and "don't eat" items) are listed in inferEngine.js. Like diet,
+ * avoid is a hard rule: it is never relaxed.
+ */
+export function avoidsOk(item, avoid = []) {
+  return !avoid.length || !(item.contains || []).some((tag) => avoid.includes(tag));
+}
+
+/**
+ * True when a recipe's cook mode fits the selected one. A null selected mode allows
+ * all, and a recipe with no cook mode (a user's own meal) fits every setting.
+ */
 export function allowsCookMode(mode, recipeCookMode) {
-  if (!mode) return true;
+  if (!mode || !recipeCookMode) return true;
   if (!(mode in COOK_RANK)) throw new Error(`Unknown cook mode: ${mode}`);
   return COOK_RANK[recipeCookMode] <= COOK_RANK[mode];
 }
@@ -47,8 +67,12 @@ const SYNONYMS = {
   doodh: 'milk', mirchi: 'chili', chilli: 'chili', murgh: 'chicken', murgi: 'chicken',
   machli: 'fish', machhi: 'fish', mach: 'fish', jhinga: 'prawns', shrimp: 'prawns',
   gosht: 'mutton', lamb: 'mutton', goat: 'mutton', keema: 'mince', kheema: 'mince',
-  greens: 'spinach'
+  greens: 'spinach', 'green peas': 'peas', 'fresh peas': 'peas', 'frozen peas': 'peas',
+  'hara matar': 'peas', mattar: 'peas'
 };
+
+/** Alias -> ingredient tag pairs (Hindi and other names), for autocomplete. */
+export const INGREDIENT_ALIASES = Object.freeze({ ...SYNONYMS });
 
 const singular = (w) =>
   w.length > 3 ? w.replace(/oes$/, 'o').replace(/ies$/, 'y').replace(/s$/, '') : w;
@@ -78,7 +102,7 @@ export function matchFridge(recipe, fridgeIngredients = []) {
  * Filters the library for one meal slot.
  * Fridge is a soft filter: if any candidate uses a fridge item, only those are kept;
  * otherwise the fridge filter is dropped first. If the slot is still empty, cook mode
- * is dropped, then meal type. Diet is never relaxed.
+ * is dropped, then meal type. Diet and avoid are never relaxed.
  *
  * @param {object[]} recipes  the recipe library
  * @param {object}   opts
@@ -86,6 +110,7 @@ export function matchFridge(recipe, fridgeIngredients = []) {
  * @param {string}   opts.mealType           'breakfast' | 'lunch' | 'dinner'
  * @param {string}  [opts.cookMode]          'quick' | 'standard' | 'slow' (null = any)
  * @param {string[]}[opts.fridgeIngredients] what the user has at home
+ * @param {string[]}[opts.avoid]             tags to rule out, e.g. ['soy']
  * @param {string[]}[opts.excludeIds]        recipe ids that must not be returned
  * @returns {{recipes: object[], relaxed: string[]}} candidates and the filters that were dropped
  */
@@ -94,18 +119,25 @@ export function filterRecipes(recipes, {
   mealType,
   cookMode = null,
   fridgeIngredients = [],
+  avoid = [],
   excludeIds = []
 }) {
   const exclude = new Set(excludeIds);
   const relaxed = [];
-  const base = recipes.filter((r) => allowsDiet(diet, r.diet) && !exclude.has(r.id));
+  const base = recipes.filter((r) =>
+    allowsDiet(diet, r.diet) && avoidsOk(r, avoid) && !exclude.has(r.id));
   const forMeal = base.filter((r) => r.mealType.includes(mealType));
 
   let pool = forMeal.filter((r) => allowsCookMode(cookMode, r.cookMode));
   const fridgeMatches = pool.filter((r) => matchFridge(r, fridgeIngredients).length);
 
   if (fridgeIngredients.length && !fridgeMatches.length) relaxed.push('fridge');
-  else if (fridgeMatches.length) return { recipes: fridgeMatches, relaxed };
+  else if (fridgeMatches.length) {
+    // The user's own meals stay in: their ingredients are only guessed from the name,
+    // so a fridge filter would almost always hide them.
+    const own = pool.filter((r) => r.custom && !fridgeMatches.includes(r));
+    return { recipes: [...fridgeMatches, ...own], relaxed };
+  }
 
   if (!pool.length && cookMode) {
     pool = forMeal;

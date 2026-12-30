@@ -10,7 +10,7 @@
  * Daily protein counts mains and sides.
  */
 
-import { MEAL_TYPES, filterRecipes, allowsDiet, matchFridge } from './filterEngine.js';
+import { filterRecipes, allowsDiet, avoidsOk, matchFridge, slotPool } from './filterEngine.js';
 import { scoreRecipe } from './scoringEngine.js';
 
 /** Protein of one meal: its main recipe plus any sides. */
@@ -19,9 +19,9 @@ export function mealProtein(meal) {
   return meal.recipe.proteinGrams + (meal.sides || []).reduce((a, s) => a + s.proteinGrams, 0);
 }
 
-/** Daily Protein = breakfast + lunch + dinner (sides included). */
+/** Daily Protein = every meal of the day, the user's added ones too (sides included). */
 export function dailyProtein(plan) {
-  return MEAL_TYPES.reduce((total, t) => total + mealProtein(plan[t]), 0);
+  return Object.values(plan).reduce((total, meal) => total + mealProtein(meal), 0);
 }
 
 /**
@@ -45,22 +45,23 @@ export function proteinStatus(plan, target) {
 
 /**
  * Best higher-protein replacement for one meal, or null.
- * Tries with the fridge filter first, then without it. Diet, meal type and cook mode
- * are always kept. Among candidates that close the remaining gap, the best-scored one
+ * Tries with the fridge filter first, then without it. Diet, avoid, meal type and
+ * cook mode are always kept. Among candidates that close the remaining gap, the best-scored one
  * wins; if none closes it, the best-scored of the highest-protein candidates wins.
  */
 function bestProteinSwap(recipes, prefs, plan, mealType, shortfall, recentIds, rng) {
   const current = plan[mealType].recipe;
-  const dayMeals = MEAL_TYPES.filter((t) => t !== mealType && plan[t]).map((t) => plan[t].recipe);
+  const dayMeals = Object.keys(plan).filter((t) => t !== mealType && plan[t]).map((t) => plan[t].recipe);
   const excludeIds = [current.id, ...dayMeals.map((r) => r.id)];
   const fridgeTiers = prefs.fridgeIngredients?.length ? [prefs.fridgeIngredients, []] : [[]];
 
   for (const fridgeIngredients of fridgeTiers) {
     const { recipes: pool, relaxed } = filterRecipes(recipes, {
       diet: prefs.diet,
-      mealType,
+      mealType: slotPool(mealType),
       cookMode: prefs.cookMode,
       fridgeIngredients,
+      avoid: prefs.avoid,
       excludeIds
     });
     if (relaxed.includes('mealType') || relaxed.includes('cookMode')) continue;
@@ -96,7 +97,8 @@ function pickSide(sides, prefs, meal, mealType, shortfall, usedIds, rng) {
   const onMeal = meal.sides || [];
   const candidates = sides.filter((s) =>
     allowsDiet(prefs.diet, s.diet) &&
-    s.mealType.includes(mealType) &&
+    avoidsOk(s, prefs.avoid) &&
+    s.mealType.includes(slotPool(mealType)) &&
     !usedIds.includes(s.id) &&
     !onMeal.some((x) => x.group === s.group)
   );
@@ -122,8 +124,8 @@ function pickSide(sides, prefs, meal, mealType, shortfall, usedIds, rng) {
  *
  * @param {object[]} recipes  recipe library
  * @param {object[]} sides    side library (sides.json)
- * @param {object}   prefs    { diet, cookMode, phase, nutrients, fridgeIngredients }
- * @param {object}   plan     { breakfast, lunch, dinner } meal objects
+ * @param {object}   prefs    { diet, avoid, cookMode, phase, nutrients, fridgeIngredients }
+ * @param {object}   plan     meal objects keyed by slot: breakfast, lunch, dinner and any added
  * @param {number}   target   protein goal in grams (the slider value)
  * @returns {{plan: object, changes: object[], status: object}}
  */
@@ -137,7 +139,7 @@ export function closeGap(recipes, sides, prefs, plan, target, {
   let next = { ...plan };
   const changes = [];
   const shortfall = () => Math.max(0, target - dailyProtein(next));
-  const free = MEAL_TYPES.filter((t) => next[t] && !lockedTypes.includes(t));
+  const free = Object.keys(next).filter((t) => next[t] && !lockedTypes.includes(t));
 
   for (let n = 0; n < maxSwaps && shortfall() > 0; n++) {
     const lowestFirst = [...free].sort((a, b) => mealProtein(next[a]) - mealProtein(next[b]));
@@ -169,7 +171,7 @@ export function closeGap(recipes, sides, prefs, plan, target, {
       open.delete(t);
       continue;
     }
-    const usedIds = MEAL_TYPES.flatMap((m) => (next[m]?.sides || []).map((s) => s.id));
+    const usedIds = Object.values(next).flatMap((m) => (m?.sides || []).map((s) => s.id));
     const side = pickSide(sides, prefs, next[t], t, shortfall(), usedIds, rng);
     if (!side) {
       open.delete(t);

@@ -5,6 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "npx --yes serve@14 -l 8765 ."
+    "start": "npx --yes serve@14 -l 8765 .",
+    "start:dev": "npx --yes browser-sync@3 start --server --port 8766 --files \"*.html\" \"css/**/*.css\" \"js/**/*.js\" \"js/**/*.json\" --no-notify --no-ui"
   }
 }
