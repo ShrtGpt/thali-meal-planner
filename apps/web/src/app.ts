@@ -51,7 +51,7 @@ const SLOT_IDEAS: readonly (readonly [name: string, time: string])[] = [['Mornin
 
 /** All app state. Plain data, so it can be saved, restored or synced later. */
 export const state: AppState = {
-  library: { recipes: [], sides: [], vocabulary: [] },
+  library: { recipes: [], sides: [], vocabulary: [], source: 'bundled' },
   prefs: {
     diet: 'eggetarian',
     avoid: [],

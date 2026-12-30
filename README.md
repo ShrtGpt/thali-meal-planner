@@ -8,11 +8,28 @@ Needs Node 22.18 or newer.
 
 ```sh
 npm install
-npm run dev        # http://localhost:8766, live reload
+npm run dev        # web app on http://localhost:8766, live reload
+npm run dev:api    # API on http://localhost:8787 (needs MongoDB, see below)
+npm run seed       # load data/*.json into MongoDB (the API also does this on start)
 npm run check      # typecheck + tests + production build
 npm run build      # production files in apps/web/dist
 npm run preview    # serve the build on http://localhost:8765
 ```
+
+The web app proxies `/api` to the API in dev. Without the API it falls back to the
+catalog bundled with the app, so `npm run dev` alone still works.
+
+### MongoDB for local development
+
+```sh
+brew tap mongodb/brew && brew install mongodb-community
+brew services start mongodb-community
+cp apps/api/.env.example apps/api/.env
+npm run seed
+```
+
+Connect MongoDB Compass to `mongodb://localhost:27017` and open the `thali` database.
+API tests don't need this: they start an in-memory MongoDB.
 
 ## Project layout
 
@@ -25,6 +42,13 @@ packages/engine/        @thali/engine: pure planning logic shared by web and (so
   src/proteinEngine.ts    protein totals and "Close the gap"
   src/inferEngine.ts      allergen tags; fills in a user's own dish from its name and recipe
   test/                   node:test suites (run as TypeScript, no build step)
+apps/api/               @thali/api: Node + Fastify + MongoDB, TypeScript run directly by Node
+  src/server.ts           entry: config, Mongo, catalog sync, listen
+  src/app.ts              routes under /api; serves apps/web/dist when WEB_DIST is set
+  src/catalog.ts          data/*.json <-> recipes and sides collections, content-hash version
+  src/routes/             GET /api/health, GET /api/v1/catalog (ETag, 304)
+  scripts/seed.ts         npm run seed [-- --force]
+  test/                   node:test against an in-memory MongoDB
 apps/web/               @thali/web: the TypeScript frontend, built with Vite
   index.html              planner
   my-meals.html           "My dishes": the user's own dishes

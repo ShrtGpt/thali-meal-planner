@@ -5,7 +5,13 @@ import { resolve } from 'node:path';
 // so the build works at a site root (Render) and under a sub-path (GitHub Pages).
 export default defineConfig({
   base: './',
-  server: { port: 8766 },
+  server: {
+    port: 8766,
+    // The API runs separately in dev (npm run dev -w @thali/api); same-origin /api keeps
+    // cookies simple, exactly like production where one service serves both.
+    proxy: { '/api': 'http://127.0.0.1:8787' }
+  },
+  preview: { port: 8765, proxy: { '/api': 'http://127.0.0.1:8787' } },
   build: {
     target: 'es2022',
     rollupOptions: {
