@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>My dishes · Thali Meal Planner</title>
+  <meta name="description" content="Add your own dishes to the Thali Meal Planner shuffle.">
+  <meta name="theme-color" content="#f6f6f7" media="(prefers-color-scheme: light)" data-scheme="light">
+  <meta name="theme-color" content="#0c0d10" media="(prefers-color-scheme: dark)" data-scheme="dark">
+  <script src="js/ui/theme.js"></script>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23f2552c'/%3E%3Ccircle cx='16' cy='16' r='10.5' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3Ccircle cx='12.2' cy='13.4' r='2.5' fill='%23fff'/%3E%3Ccircle cx='19.8' cy='13.4' r='2.5' fill='%23fff'/%3E%3Ccircle cx='16' cy='20' r='2.5' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="css/variables.css">
+  <link rel="stylesheet" href="css/main.css">
+  <link rel="stylesheet" href="css/components.css">
+  <script type="module" src="js/ui/myMeals.js"></script>
+</head>
+<body class="page-mine">
+  <header class="appbar scrolled">
+    <div class="wrap appbar-in">
+      <a class="logo" href="index.html">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="var(--accent)"/><circle cx="16" cy="16" r="10.5" fill="none" stroke="#fff" stroke-width="1.6"/><circle cx="12.2" cy="13.4" r="2.5" fill="#fff"/><circle cx="19.8" cy="13.4" r="2.5" fill="#fff"/><circle cx="16" cy="20" r="2.5" fill="#fff"/></svg>
+        <span>Thali</span>
+      </a>
+      <div class="appbar-actions">
+        <button class="icon-btn ghost" type="button" id="theme-toggle" aria-label="Theme"></button>
+        <a class="btn ghost back" href="index.html" aria-label="Back to planner">
+        <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>
+        <span class="hide-xs">Back to planner</span>
+      </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap mine">
+    <div class="page-head">
+      <p class="eyebrow">Your kitchen</p>
+      <h1>My dishes</h1>
+      <p>Add dishes your family makes. They join the shuffle and follow your diet and allergy settings.</p>
+    </div>
+
+    <section class="card" aria-labelledby="form-title">
+      <h2 class="label" id="form-title">Add a dish</h2>
+      <form id="meal-form" novalidate>
+        <label class="field-label" for="meal-name">Dish name</label>
+        <input class="text-input" id="meal-name" name="name" type="text" maxlength="60"
+          placeholder="e.g. Mom's paneer pulao" autocomplete="off" required>
+
+        <fieldset class="field">
+          <legend class="field-label">Good for</legend>
+          <div class="pills" id="meal-types">
+            <label class="pill check"><input type="checkbox" name="mealType" value="breakfast" id="mt-breakfast">Breakfast</label>
+            <label class="pill check"><input type="checkbox" name="mealType" value="lunch" id="mt-lunch">Lunch</label>
+            <label class="pill check"><input type="checkbox" name="mealType" value="dinner" id="mt-dinner">Dinner</label>
+            <label class="pill check"><input type="checkbox" name="mealType" value="snack" id="mt-snack">Snack</label>
+          </div>
+        </fieldset>
+
+        <label class="field-label" for="meal-recipe">Recipe <span class="opt-tag">optional</span></label>
+        <textarea class="text-input area" id="meal-recipe" name="recipe" rows="5" maxlength="3000"
+          placeholder="One step per line, e.g.&#10;Soak 1 cup rice for 20 min.&#10;Fry onion in ghee, add paneer.&#10;Add rice and 2 cups water, cook 12 min."></textarea>
+        <p class="hint">Write it the way you'd tell a friend. Each line becomes a step.</p>
+
+        <p class="guess" id="guess" aria-live="polite"></p>
+
+        <details class="more" id="more">
+          <summary>Fix the guess (optional)</summary>
+          <fieldset class="field">
+            <legend class="field-label">Diet</legend>
+            <div class="pills" id="diet-choice">
+              <label class="pill check"><input type="radio" name="diet" value="" id="diet-auto" checked>Auto</label>
+              <label class="pill check"><input type="radio" name="diet" value="vegan" id="diet-vegan">Vegan</label>
+              <label class="pill check"><input type="radio" name="diet" value="veg" id="diet-veg">Veg</label>
+              <label class="pill check"><input type="radio" name="diet" value="eggetarian" id="diet-egg">Veg + egg</label>
+              <label class="pill check"><input type="radio" name="diet" value="non-veg" id="diet-nonveg">Non-veg</label>
+            </div>
+          </fieldset>
+          <label class="field-label" for="meal-protein">Protein per serving, in grams</label>
+          <input class="text-input short" id="meal-protein" name="protein" type="number" min="0" max="80" step="1" inputmode="numeric" placeholder="Auto">
+          <p class="hint">Rough guide: 100 g paneer ≈ 18 g, 2 eggs ≈ 12 g, a katori of dal ≈ 7 g, 150 g chicken ≈ 30 g.</p>
+        </details>
+
+        <p class="form-error" id="form-error" role="alert"></p>
+        <div class="form-actions">
+          <button class="btn main" type="submit" id="save">Save dish</button>
+          <button class="btn" type="button" id="cancel-edit" hidden>Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <section aria-labelledby="list-title">
+      <div class="meals-head">
+        <div>
+          <h2 id="list-title">Your dishes</h2>
+          <p class="hint" id="list-meta"></p>
+        </div>
+        <button class="btn ghost" type="button" id="new-dish">
+          <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          Add a dish
+        </button>
+      </div>
+      <p class="toast" id="toast" hidden></p>
+      <ul class="mine-list" id="mine-list"></ul>
+    </section>
+  </main>
+</body>
+</html>

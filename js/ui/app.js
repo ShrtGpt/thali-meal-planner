@@ -7,8 +7,8 @@
  */
 
 import { loadLibrary } from '../data/library.js';
-import { MEAL_TYPES, allowsDiet, matchFridge } from '../engine/filterEngine.js';
-import { shuffleDay, swapMeal } from '../engine/scoringEngine.js';
+import { MEAL_TYPES, allowsDiet, avoidsOk, matchFridge, INGREDIENT_ALIASES } from '../engine/filterEngine.js';
+import { shuffleDay, swapMeal, rankAlternatives, placeRecipe } from '../engine/scoringEngine.js';
 import { closeGap, proteinStatus } from '../engine/proteinEngine.js';
 import * as ui from './renderers.js';
 
@@ -16,12 +16,17 @@ const STORAGE_KEY = 'thali.app.v1';
 const RECENT_LIMIT = 12;
 const HISTORY_LIMIT = 20;
 const SAMPLE_FRIDGE = ['paneer', 'spinach', 'tomato'];
+/** When the three main meals sit in the day, so added meals can be placed between them. */
+const MAIN_TIMES = { breakfast: '08:00', lunch: '13:00', dinner: '20:00' };
+const MAX_EXTRA = 4;
+const SLOT_IDEAS = [['Morning snack', '11:00'], ['Evening snack', '17:30'], ['Post-workout', '18:30'], ['Late night', '22:30']];
 
 /** All app state. Plain data, so it can be saved, restored or synced later. */
 export const state = {
   library: { recipes: [], sides: [] },
   prefs: {
     diet: 'eggetarian',
+    avoid: [],
     cookMode: 'standard',
     phase: 'high_protein',
     nutrients: ['iron'],
@@ -29,6 +34,8 @@ export const state = {
   },
   target: 80,
   plan: {},
+  /** Meals the user added to the day: { id, name, time: "HH:MM" }. The three main meals are always there. */
+  slots: [],
   locked: [],
   recentIds: [],
   sampleFridge: true,
@@ -40,12 +47,26 @@ export const state = {
 const $ = (id) => document.getElementById(id);
 let vocabulary = [];
 let lastRenderedIds = {};
-let recipeOpener = null;
+let lastSideKeys = new Set();
+let lastAltKey = '';
+
+/* ---------- meal slots ---------- */
+
+/** Every meal of the day in time order: { id, label, time, extra }. Main meals win a tie. */
+function slotList() {
+  const main = MEAL_TYPES.map((id) => ({ id, label: ui.MEAL_LABELS[id], time: MAIN_TIMES[id], extra: false }));
+  const extra = state.slots.map((s) => ({ id: s.id, label: s.name, time: s.time, extra: true }));
+  return [...main, ...extra].sort((a, b) => a.time.localeCompare(b.time) || a.extra - b.extra);
+}
+const slotIds = () => slotList().map((s) => s.id);
+const slotOf = (id) => slotList().find((s) => s.id === id);
+const validSlot = (s) => s && typeof s.id === 'string' && /^slot_/.test(s.id) &&
+  typeof s.name === 'string' && s.name.trim() && /^([01]\d|2[0-3]):[0-5]\d$/.test(s.time);
 
 /* ---------- persistence ---------- */
 
 function dehydrate(plan) {
-  return Object.fromEntries(MEAL_TYPES.filter((t) => plan[t]).map((t) => [t, {
+  return Object.fromEntries(Object.keys(plan).filter((t) => plan[t]).map((t) => [t, {
     recipeId: plan[t].recipe.id,
     sideIds: plan[t].sides.map((s) => s.id),
     swappedForProtein: !!plan[t].swappedForProtein,
@@ -57,10 +78,12 @@ function hydrate(saved) {
   const recipes = new Map(state.library.recipes.map((r) => [r.id, r]));
   const sides = new Map(state.library.sides.map((s) => [s.id, s]));
   const plan = {};
-  for (const t of MEAL_TYPES) {
+  for (const t of slotIds()) {
     const m = saved?.[t];
     const recipe = m && recipes.get(m.recipeId);
-    if (!recipe || !Array.isArray(m.sideIds) || !m.sideIds.every((id) => sides.has(id))) return null;
+    const ok = recipe && Array.isArray(m.sideIds) && m.sideIds.every((id) => sides.has(id));
+    if (!ok && MEAL_TYPES.includes(t)) return null;
+    if (!ok) continue; // an added meal with no saved dish is filled on boot
     plan[t] = {
       mealType: t, recipe, sides: m.sideIds.map((id) => sides.get(id)),
       swappedForProtein: !!m.swappedForProtein, relaxed: m.relaxed || [], breakdown: null
@@ -72,7 +95,7 @@ function hydrate(saved) {
 function save() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      prefs: state.prefs, target: state.target, locked: state.locked,
+      prefs: state.prefs, target: state.target, locked: state.locked, slots: state.slots,
       recentIds: state.recentIds, sampleFridge: state.sampleFridge, plan: dehydrate(state.plan)
     }));
   } catch { /* storage unavailable: the app still works for this visit */ }
@@ -83,25 +106,27 @@ function restore() {
   try { s = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch { return; }
   if (!s || typeof s !== 'object') return;
   if (s.prefs) state.prefs = { ...state.prefs, ...s.prefs };
+  if (!Array.isArray(state.prefs.avoid)) state.prefs.avoid = [];
   if (Number.isFinite(s.target)) state.target = s.target;
   if (Array.isArray(s.recentIds)) state.recentIds = s.recentIds;
   if (typeof s.sampleFridge === 'boolean') state.sampleFridge = s.sampleFridge;
+  if (Array.isArray(s.slots)) state.slots = s.slots.filter(validSlot).slice(0, MAX_EXTRA);
   const plan = hydrate(s.plan);
   if (plan) {
     state.plan = plan;
-    state.locked = (s.locked || []).filter((t) => MEAL_TYPES.includes(t));
+    state.locked = (s.locked || []).filter((t) => plan[t]);
   }
 }
 
 /* ---------- actions ---------- */
 
 function record() {
-  state.history.push({ plan: state.plan, locked: [...state.locked] });
+  state.history.push({ plan: state.plan, locked: [...state.locked], slots: state.slots });
   if (state.history.length > HISTORY_LIMIT) state.history.shift();
 }
 
 function remember(plan) {
-  const ids = MEAL_TYPES.map((t) => plan[t]?.recipe.id).filter(Boolean);
+  const ids = Object.values(plan).filter(Boolean).map((m) => m.recipe.id);
   state.recentIds = [...state.recentIds.filter((id) => !ids.includes(id)), ...ids].slice(-RECENT_LIMIT);
 }
 
@@ -109,7 +134,7 @@ function remember(plan) {
 function shuffle() {
   const { recipes, sides } = state.library;
   const opts = { lockedTypes: state.locked, recentIds: state.recentIds };
-  const next = shuffleDay(recipes, state.prefs, state.plan, opts);
+  const next = shuffleDay(recipes, state.prefs, state.plan, { ...opts, slots: slotIds() });
   state.plan = closeGap(recipes, sides, state.prefs, next, state.target,
     { ...opts, maxSwaps: 1, maxSidesPerMeal: 1 }).plan;
   remember(state.plan);
@@ -117,6 +142,7 @@ function shuffle() {
 
 function gapAdvice(status) {
   const tips = [];
+  if (state.prefs.avoid.length) tips.push('fewer avoided items');
   if (state.prefs.diet !== 'non-veg') tips.push('a wider diet');
   if (state.prefs.cookMode !== 'slow') tips.push('a longer cook time');
   if (state.locked.length) tips.push('unlocking a meal');
@@ -152,12 +178,23 @@ const actions = {
   },
   undo() {
     const prev = state.history.pop();
-    if (prev) { state.plan = prev.plan; state.locked = prev.locked; }
+    if (prev) { state.plan = prev.plan; state.locked = prev.locked; state.slots = prev.slots; }
   },
   diet(v) {
     record();
     state.prefs = { ...state.prefs, diet: v };
     state.locked = state.locked.filter((t) => allowsDiet(v, state.plan[t].recipe.diet));
+    shuffle();
+  },
+  avoid(v) {
+    record();
+    const a = state.prefs.avoid;
+    const avoid = a.includes(v) ? a.filter((x) => x !== v) : [...a, v];
+    state.prefs = { ...state.prefs, avoid };
+    // Avoid is a hard rule: a locked meal or side that breaks it must go.
+    state.locked = state.locked.filter((t) => avoidsOk(state.plan[t].recipe, avoid));
+    state.plan = Object.fromEntries(Object.entries(state.plan).map(([t, m]) => [t,
+      m && { ...m, sides: m.sides.filter((s) => avoidsOk(s, avoid)) }]));
     shuffle();
   },
   cook(v) { setPrefs({ cookMode: v }); },
@@ -176,6 +213,22 @@ const actions = {
     remember(state.plan);
   },
   recipe(_, t, el) { openRecipe(t, el); return false; },
+  'use-alt'(id, t) {
+    if (state.locked.includes(t)) return false;
+    record();
+    state.plan = placeRecipe(state.library.recipes, state.prefs, state.plan, t, id, { recentIds: state.recentIds });
+    remember(state.plan);
+  },
+  'open-prefs'(_, __, el) { openSheet($('prefs'), el); return false; },
+  'open-add-slot'(_, __, el) { openAddSlot(el); return false; },
+  'remove-slot'(_, t) {
+    if (!state.slots.some((s) => s.id === t)) return false;
+    record();
+    state.slots = state.slots.filter((s) => s.id !== t);
+    const { [t]: _gone, ...rest } = state.plan;
+    state.plan = rest;
+    state.locked = state.locked.filter((x) => x !== t);
+  },
   'remove-side'(id, t) {
     record();
     state.plan = { ...state.plan, [t]: { ...state.plan[t], sides: state.plan[t].sides.filter((s) => s.id !== id) } };
@@ -193,10 +246,13 @@ const actions = {
     shuffle();
   },
   'pick-suggestion'(v) {
-    $('fridge-input').value = '';
+    const input = $('fridge-input');
+    // Keep anything typed before the last comma: "paneer, toma" + tomato adds both.
+    const earlier = input.value.split(',').slice(0, -1);
+    input.value = '';
     closeSuggestions();
-    addFridge([v]);
-    $('fridge-input').focus();
+    addFridge([...earlier, v]);
+    input.focus();
   }
 };
 
@@ -205,11 +261,19 @@ const actions = {
 function render() {
   const { prefs, plan, locked } = state;
   const status = proteinStatus(plan, state.target);
-  const allowed = state.library.recipes.filter((r) => allowsDiet(prefs.diet, r.diet));
-  const changed = new Set(MEAL_TYPES.filter((t) => plan[t] && lastRenderedIds[t] !== plan[t].recipe.id));
-  lastRenderedIds = Object.fromEntries(MEAL_TYPES.map((t) => [t, plan[t]?.recipe.id]));
+  const allowed = state.library.recipes.filter((r) =>
+    allowsDiet(prefs.diet, r.diet) && avoidsOk(r, prefs.avoid));
+  const slots = slotList();
+  const ids = slots.map((s) => s.id);
+  const changed = new Set(ids.filter((t) => plan[t] && lastRenderedIds[t] !== plan[t].recipe.id));
+  lastRenderedIds = Object.fromEntries(ids.map((t) => [t, plan[t]?.recipe.id]));
+  const sideKeys = new Set(ids.flatMap((t) => (plan[t]?.sides || []).map((s) => `${t}:${s.id}`)));
+  const newSides = new Set([...sideKeys].filter((k) => !lastSideKeys.has(k) && !changed.has(k.split(':')[0])));
+  lastSideKeys = sideKeys;
 
   ui.renderDiet($('diet'), prefs.diet);
+  ui.renderAvoid($('allergies'), $('dont-eat'), prefs.avoid);
+  ui.renderPrefsSummary($('prefs-summary'), $('prefs-count'), prefs);
   ui.renderPhases($('phases'), prefs.phase);
   ui.renderCook($('cook'), prefs.cookMode);
   ui.renderNutrients($('nutrients'), prefs.nutrients);
@@ -219,15 +283,22 @@ function render() {
   });
   $('target').value = state.target;
   ui.renderProtein(proteinEls(), status, state.gapNote);
-  ui.renderMeals($('meals'), plan, { locked, fridge: prefs.fridgeIngredients, changed });
+  ui.renderMeals($('meals'), plan, { slots, locked, fridge: prefs.fridgeIngredients, changed, newSides });
+  $('open-add-slot').disabled = state.slots.length >= MAX_EXTRA;
+  $('open-add-slot').title = state.slots.length >= MAX_EXTRA ? `Up to ${MAX_EXTRA} added meals` : '';
+  const rows = exploreRows(plan, prefs, slots);
+  const altKey = rows.map((r) => r.alts.map((a) => a.recipe.id).join()).join('|');
+  ui.renderExplore($('explore'), rows, { locked, fridge: prefs.fridgeIngredients, fresh: altKey !== lastAltKey });
+  lastAltKey = altKey;
   $('meals-meta').textContent = `${allowed.length} recipes fit your diet · ${status.total} g protein today`;
+  $('prefs-match').textContent = `${allowed.length} recipes match`;
   $('undo').disabled = !state.history.length;
   save();
 }
 
 const proteinEls = () => ({
   ringEl: $('ring'), outEl: $('target-out'), statusEl: $('protein-status'),
-  gapBtn: $('close-gap'), noteEl: $('gap-note')
+  gapBtn: $('close-gap'), noteEl: $('gap-note'), inputEl: $('target')
 });
 
 /** After a re-render, put focus back on the control the user pressed. */
@@ -241,41 +312,136 @@ function refocus(key) {
   else if (key.meal) $(`meal-${key.meal}`)?.querySelector('button:not([disabled])')?.focus();
 }
 
-/* ---------- recipe sheet ---------- */
+/* ---------- sheets (recipe and preferences) ---------- */
+
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function openSheet(dialog, opener) {
+  dialog._opener = opener;
+  dialog.classList.remove('closing');
+  dialog.showModal();
+}
+
+/** Plays the slide-out animation, then closes. Focus returns to the opener on 'close'. */
+function closeSheet(dialog) {
+  if (!dialog.open || dialog.classList.contains('closing')) return;
+  if (reducedMotion()) { dialog.close(); return; }
+  dialog.classList.add('closing');
+  const done = () => { clearTimeout(timer); dialog.classList.remove('closing'); dialog.close(); };
+  const timer = setTimeout(done, 400);
+  dialog.addEventListener('animationend', function onEnd(e) {
+    if (e.target !== dialog) return;
+    dialog.removeEventListener('animationend', onEnd);
+    done();
+  });
+}
+
+function wireSheet(dialog) {
+  dialog.addEventListener('click', (e) => {
+    if (e.target === dialog || e.target.closest('[data-close]')) closeSheet(dialog);
+  });
+  dialog.addEventListener('cancel', (e) => { e.preventDefault(); closeSheet(dialog); });
+  dialog.addEventListener('close', () => { dialog._opener?.focus(); dialog._opener = null; });
+}
+
+/**
+ * The "More dishes" rows. A dish shown in an earlier row is skipped in later rows,
+ * so the three rows differ, unless that would leave a row with fewer than 4.
+ */
+function exploreRows(plan, prefs, slots) {
+  const shown = [];
+  return slots.map((slot) => {
+    const t = slot.id;
+    const opts = { recentIds: state.recentIds };
+    let alts = rankAlternatives(state.library.recipes, prefs, plan, t, { ...opts, excludeIds: shown });
+    if (alts.length < 4) alts = rankAlternatives(state.library.recipes, prefs, plan, t, opts);
+    shown.push(...alts.map((a) => a.recipe.id));
+    return { slot, current: plan[t]?.recipe.name, alts };
+  });
+}
+
+/** Opens the recipe of a dish from the "More dishes" rows, with a Swap button. */
+function openPreview(id, t, opener) {
+  const entry = rankAlternatives(state.library.recipes, state.prefs, state.plan, t, { recentIds: state.recentIds, limit: 50 })
+    .find((a) => a.recipe.id === id);
+  if (!entry) return;
+  const dialog = $('recipe');
+  ui.renderRecipe(dialog, { mealType: t, ...entry, sides: [] }, state.prefs.fridgeIngredients, slotOf(t), {
+    swapInto: { locked: state.locked.includes(t), current: state.plan[t]?.recipe.name || '' }
+  });
+  openSheet(dialog, opener);
+}
 
 function openRecipe(t, opener) {
   const meal = state.plan[t];
   if (!meal) return;
   const dialog = $('recipe');
-  ui.renderRecipe(dialog, meal, state.prefs.fridgeIngredients);
-  recipeOpener = opener;
-  dialog.showModal();
+  ui.renderRecipe(dialog, meal, state.prefs.fridgeIngredients, slotOf(t));
+  openSheet(dialog, opener);
+}
+
+/* ---------- add a meal ---------- */
+
+function openAddSlot(opener) {
+  const taken = new Set(state.slots.map((s) => s.name.toLowerCase()));
+  const ideas = SLOT_IDEAS.filter(([n]) => !taken.has(n.toLowerCase()));
+  $('slot-name').value = '';
+  $('slot-time').value = (ideas.find(([n]) => n === 'Evening snack') || ideas[0] || SLOT_IDEAS[1])[1];
+  $('slot-error').textContent = '';
+  $('slot-ideas').innerHTML = ideas.map(([n, time]) =>
+    `<button type="button" class="pill" data-idea="${ui.esc(n)}" data-time="${time}">${ui.esc(n)} <span class="muted">${ui.formatTime(time)}</span></button>`
+  ).join('');
+  openSheet($('add-slot'), opener);
+  $('slot-name').focus();
+}
+
+function addSlot(e) {
+  e.preventDefault();
+  const name = $('slot-name').value.trim().replace(/\s+/g, ' ');
+  const time = $('slot-time').value;
+  const fail = (id, msg) => { $('slot-error').textContent = msg; $(id).focus(); };
+  if (!name) return fail('slot-name', 'Give this meal a name.');
+  if (!time) return fail('slot-time', 'Pick a time.');
+  const clash = slotList().find((s) => s.label.toLowerCase() === name.toLowerCase());
+  if (clash) return fail('slot-name', `You already have ${clash.label} today.`);
+  if (state.slots.length >= MAX_EXTRA) return fail('slot-name', `You can add up to ${MAX_EXTRA} meals.`);
+
+  record();
+  const id = `slot_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  state.slots = [...state.slots, { id, name, time }];
+  state.plan = swapMeal(state.library.recipes, state.prefs, state.plan, id, { recentIds: state.recentIds });
+  remember(state.plan);
+  state.gapNote = '';
+  closeSheet($('add-slot'));
+  render();
+  const card = $(`meal-${id}`);
+  $('add-slot')._opener = card.querySelector('[data-action="recipe"]') || $('open-add-slot');
+  card.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'center' });
 }
 
 /* ---------- fridge autocomplete ---------- */
-
-function buildVocabulary() {
-  const count = new Map();
-  for (const x of [...state.library.recipes, ...state.library.sides]) {
-    for (const g of x.ingredients) count.set(g, (count.get(g) || 0) + 1);
-  }
-  vocabulary = [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([g]) => g);
-}
 
 function updateSuggestions() {
   const input = $('fridge-input');
   const term = input.value.split(',').pop().trim().toLowerCase();
   const have = new Set(state.sampleFridge ? [] : state.prefs.fridgeIngredients);
   let items = [];
+  const aliasOf = {};
   if (term) {
     const pool = vocabulary.filter((g) => !have.has(g));
-    items = [
-      ...pool.filter((g) => g.startsWith(term) || g.includes(` ${term}`)),
-      ...pool.filter((g) => !g.startsWith(term) && !g.includes(` ${term}`) && g.includes(term))
-    ].slice(0, 6);
+    const starts = (w) => w.startsWith(term) || w.includes(` ${term}`);
+    // Hindi and other names ("matar", "green peas") point at the tag the recipes use ("peas").
+    for (const [alias, tag] of Object.entries(INGREDIENT_ALIASES)) {
+      if (starts(alias) && !starts(tag) && pool.includes(tag) && !aliasOf[tag]) aliasOf[tag] = alias;
+    }
+    items = [...new Set([
+      ...pool.filter(starts),
+      ...Object.keys(aliasOf),
+      ...pool.filter((g) => !starts(g) && g.includes(term))
+    ])].slice(0, 6);
   }
-  state.suggest = { items, active: -1, term };
-  ui.renderSuggestions($('fridge-suggest'), input, items, -1, term);
+  state.suggest = { items, active: -1, term, aliasOf };
+  ui.renderSuggestions($('fridge-suggest'), input, items, -1, term, aliasOf);
 }
 
 function closeSuggestions() {
@@ -291,21 +457,44 @@ function onFridgeKey(e) {
     // Cycle through -1 (the typed text) and 0..n-1 (the suggestions).
     const next = s.active + (e.key === 'ArrowDown' ? 1 : -1);
     s.active = next >= s.items.length ? -1 : next < -1 ? s.items.length - 1 : next;
-    ui.renderSuggestions($('fridge-suggest'), e.target, s.items, s.active, s.term);
-  } else if (e.key === 'Enter' && s.active >= 0) {
+    ui.renderSuggestions($('fridge-suggest'), e.target, s.items, s.active, s.term, s.aliasOf);
+  } else if (e.key === 'Enter') {
+    const choice = chosenSuggestion();
+    if (!choice) return; // an exact ingredient was typed: the form adds it as is
     e.preventDefault();
-    actions['pick-suggestion'](s.items[s.active]);
+    actions['pick-suggestion'](choice);
     render();
   } else if (e.key === 'Escape') {
+    e.preventDefault(); // close the list only, not the Preferences panel
     closeSuggestions();
   }
+}
+
+/**
+ * The suggestion Enter or Add should use: the highlighted one, else the top one.
+ * Null when nothing is listed or the typed text is already a known ingredient.
+ */
+function chosenSuggestion() {
+  const s = state.suggest;
+  if (!s.items.length) return null;
+  if (s.active >= 0) return s.items[s.active];
+  return vocabulary.includes(s.term) ? null : s.items[0];
 }
 
 /* ---------- wiring ---------- */
 
 function onClick(e) {
   const el = e.target.closest('[data-action]');
-  if (!el || el.disabled || !state.library.recipes.length) return;
+  if (!el) {
+    // A tap anywhere else on a meal card opens its recipe.
+    if (e.target.closest('button, a, input')) return;
+    const card = e.target.closest('.meal[data-meal]');
+    if (card) openRecipe(card.dataset.meal, card.querySelector('[data-action="recipe"]'));
+    const alt = e.target.closest('.alt[data-alt]');
+    if (alt) openPreview(alt.dataset.alt, alt.dataset.meal, alt.querySelector('[data-action="use-alt"]'));
+    return;
+  }
+  if (el.disabled || !state.library.recipes.length) return;
   const { action, value, meal } = el.dataset;
   const fn = actions[action];
   if (!fn) return;
@@ -313,7 +502,20 @@ function onClick(e) {
   const keep = fn(value, meal, el);
   if (keep === false) return;
   render();
+  if (action === 'use-alt') {
+    // Show the dish landing in its slot.
+    const card = $(`meal-${meal}`);
+    card.querySelector('[data-action="recipe"]').focus({ preventScroll: true });
+    card.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'center' });
+    ui.pulse(card, 'flash');
+    return;
+  }
+  if (action === 'remove-slot') { $('open-add-slot').focus(); return; }
   refocus({ action, value, meal });
+  if (action === 'shuffle') {
+    ui.pulse($('shuffle'), 'rolling');
+    for (const t of state.locked) ui.pulse($(`meal-${t}`), 'nudge');
+  }
 }
 
 function wire() {
@@ -335,6 +537,8 @@ function wire() {
   $('fridge-suggest').addEventListener('pointerdown', (e) => e.preventDefault());
   $('fridge-form').addEventListener('submit', (e) => {
     e.preventDefault();
+    const choice = chosenSuggestion();
+    if (choice) { actions['pick-suggestion'](choice); render(); return; }
     const raw = input.value.split(',');
     input.value = '';
     closeSuggestions();
@@ -343,9 +547,30 @@ function wire() {
     input.focus();
   });
 
-  const dialog = $('recipe');
-  dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
-  dialog.addEventListener('close', () => { recipeOpener?.focus(); recipeOpener = null; });
+  // Arrow buttons on the "More dishes" rows.
+  $('explore').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-scroll]');
+    if (!btn) return;
+    const rail = document.querySelector(`.rail[data-row="${btn.dataset.row}"]`);
+    rail?.scrollBy({ left: Number(btn.dataset.scroll) * rail.clientWidth * 0.85, behavior: reducedMotion() ? 'auto' : 'smooth' });
+  });
+
+  wireSheet($('recipe'));
+  wireSheet($('prefs'));
+  wireSheet($('add-slot'));
+  $('add-slot-form').addEventListener('submit', addSlot);
+  $('slot-ideas').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-idea]');
+    if (!b) return;
+    $('slot-name').value = b.dataset.idea;
+    $('slot-time').value = b.dataset.time;
+    $('slot-error').textContent = '';
+    $('slot-name').focus();
+  });
+
+  const bar = $('appbar');
+  addEventListener('scroll', () => bar.classList.toggle('scrolled', scrollY > 4), { passive: true });
+  $('today').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
 }
 
 async function boot() {
@@ -356,9 +581,13 @@ async function boot() {
     ui.renderError($('meals'), `Couldn't load recipes (${err.message}). Open the app through a web server, not as a file.`);
     return;
   }
-  buildVocabulary();
+  vocabulary = state.library.vocabulary;
   restore();
   if (!MEAL_TYPES.every((t) => state.plan[t])) shuffle();
+  // An added meal whose saved dish is gone (e.g. a deleted own dish) gets a new one.
+  for (const t of slotIds()) {
+    if (!state.plan[t]) state.plan = swapMeal(state.library.recipes, state.prefs, state.plan, t, { recentIds: state.recentIds });
+  }
   render();
 }
 
