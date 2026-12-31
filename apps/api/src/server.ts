@@ -9,6 +9,7 @@ import { connect, ensureIndexes } from './db.ts';
 import { buildApp } from './app.ts';
 import { readCatalogFiles, seedCatalog } from './catalog.ts';
 
+
 const env = loadEnv();
 const database = await connect(env.mongoUri, env.mongoDb);
 await ensureIndexes(database);

@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 import { resolve } from 'node:path';
 
-// Two pages: the planner and "My dishes". `base: './'` keeps asset URLs relative,
+// Three pages: the planner, "My dishes" and sign-in. `base: './'` keeps asset URLs relative,
 // so the build works at a site root (Render) and under a sub-path (GitHub Pages).
 export default defineConfig({
   base: './',
@@ -17,7 +17,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(import.meta.dirname, 'index.html'),
-        dishes: resolve(import.meta.dirname, 'my-meals.html')
+        dishes: resolve(import.meta.dirname, 'my-meals.html'),
+        login: resolve(import.meta.dirname, 'login.html')
       }
     }
   }

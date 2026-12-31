@@ -17,7 +17,7 @@ before(async () => {
   mongo = await MongoMemoryServer.create();
   database = await connect(mongo.getUri(), 'thali_test');
   await ensureIndexes(database);
-  app = await buildApp(database, { nodeEnv: 'test', webDist: '' });
+  app = await buildApp(database, loadEnv({ NODE_ENV: 'test', MONGODB_URI: mongo.getUri() }));
 });
 
 after(async () => {
@@ -86,12 +86,27 @@ test('unknown routes are JSON 404s', async () => {
   assert.equal(res.json().error, 'not_found');
 });
 
-test('env: production needs MONGODB_URI; bad values are rejected', () => {
-  assert.throws(() => loadEnv({ NODE_ENV: 'production' }), /MONGODB_URI/);
+test('env: production needs its secrets; bad values are rejected', () => {
+  const prod = {
+    NODE_ENV: 'production', MONGODB_URI: 'mongodb+srv://x.example.net', APP_URL: 'https://thali.example.com',
+    BETTER_AUTH_SECRET: 'x'.repeat(40), SMTP_HOST: 'smtp.example.com', SMTP_USER: 'u', SMTP_PASS: 'p'
+  };
+  assert.equal(loadEnv(prod).host, '0.0.0.0');
+  assert.equal(loadEnv(prod).trustProxyHops, 1);
+  assert.throws(() => loadEnv({ ...prod, TRUST_PROXY_HOPS: '-1' }), /TRUST_PROXY_HOPS/);
+  assert.throws(() => loadEnv({ ...prod, MONGODB_URI: undefined }), /MONGODB_URI/);
+  assert.throws(() => loadEnv({ ...prod, APP_URL: undefined }), /APP_URL/);
+  assert.throws(() => loadEnv({ ...prod, APP_URL: 'http://thali.example.com' }), /https/);
+  assert.throws(() => loadEnv({ ...prod, BETTER_AUTH_SECRET: undefined }), /BETTER_AUTH_SECRET/);
+  assert.throws(() => loadEnv({ ...prod, BETTER_AUTH_SECRET: 'short' }), /BETTER_AUTH_SECRET/);
+  assert.throws(() => loadEnv({ ...prod, SMTP_HOST: undefined }), /SMTP/);
+  assert.throws(() => loadEnv({ ...prod, GOOGLE_CLIENT_ID: 'id-only' }), /GOOGLE/);
+  assert.ok(loadEnv({ ...prod, GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 's' }).google);
   assert.throws(() => loadEnv({ PORT: 'abc' }), /PORT/);
   assert.throws(() => loadEnv({ NODE_ENV: 'staging' }), /NODE_ENV/);
   const dev = loadEnv({});
   assert.equal(dev.host, '127.0.0.1');
   assert.equal(dev.mongoDb, 'thali');
-  assert.equal(loadEnv({ NODE_ENV: 'production', MONGODB_URI: 'mongodb+srv://x.example.net' }).host, '0.0.0.0');
+  assert.equal(dev.smtp, null);
+  assert.equal(dev.appUrl, 'http://localhost:8766');
 });

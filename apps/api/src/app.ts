@@ -17,15 +17,35 @@ import type { Database } from './db.ts';
 import type { Env } from './env.ts';
 import { healthRoutes } from './routes/health.ts';
 import { catalogRoutes } from './routes/catalog.ts';
+import { authRoutes } from './routes/auth.ts';
+import { meRoutes } from './routes/me.ts';
+import { AUTH_BASE_PATH, createAuth } from './auth.ts';
+import type { Auth } from './auth.ts';
+import { createMailer } from './mailer.ts';
+import type { SendCode } from './mailer.ts';
 
-export async function buildApp(database: Database, env: Pick<Env, 'nodeEnv' | 'webDist'>): Promise<FastifyInstance> {
+declare module 'fastify' {
+  interface FastifyInstance {
+    /** Better Auth instance, e.g. for app.auth.api calls in tests and routes. */
+    auth: Auth;
+  }
+}
+
+export interface AppOptions {
+  /** Replaces the email sender (tests capture codes with it). */
+  sendCode?: SendCode;
+}
+
+export async function buildApp(database: Database, env: Env, { sendCode }: AppOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({
     logger: env.nodeEnv === 'test' ? false : {
       level: env.nodeEnv === 'production' ? 'info' : 'debug',
       // Never log cookies or auth headers.
       redact: ['req.headers.cookie', 'req.headers.authorization']
     },
-    trustProxy: env.nodeEnv === 'production', // Render sits behind a proxy
+    // Trust only the hops we know (Render's proxy), so req.ip is the real client and a
+    // client-sent X-Forwarded-For can't dodge rate limits.
+    trustProxy: env.trustProxyHops ? (_addr: string, hop: number) => hop < env.trustProxyHops : false,
     bodyLimit: 64 * 1024
   });
 
@@ -34,8 +54,13 @@ export async function buildApp(database: Database, env: Pick<Env, 'nodeEnv' | 'w
     reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
   });
 
+  const auth = createAuth(database, env, sendCode ?? createMailer(env, app.log), app.log);
+  app.decorate('auth', auth);
+
   await app.register(healthRoutes, { prefix: '/api', database });
   await app.register(catalogRoutes, { prefix: '/api/v1', database });
+  await app.register(authRoutes, { prefix: AUTH_BASE_PATH, auth, env });
+  await app.register(meRoutes, { prefix: '/api/v1', auth, env });
 
   if (env.webDist) {
     // Relative paths are taken from the repo root, so WEB_DIST=apps/web/dist works from any cwd.

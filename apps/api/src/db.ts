@@ -49,9 +49,15 @@ export async function connect(uri: string, dbName: string): Promise<Database> {
 }
 
 /** Creates indexes if missing. Safe to run on every start. */
-export async function ensureIndexes({ col }: Database): Promise<void> {
+export async function ensureIndexes({ db, col }: Database): Promise<void> {
   await Promise.all([
     col.recipes.createIndex({ mealType: 1, diet: 1 }),
-    col.sides.createIndex({ mealType: 1, diet: 1 })
+    col.sides.createIndex({ mealType: 1, diet: 1 }),
+    // Better Auth's user collection: our app-wide id must be unique.
+    db.collection('user').createIndex({ userId: 1 }, { unique: true, sparse: true }),
+    db.collection('user').createIndex({ email: 1 }, { unique: true }),
+    db.collection('session').createIndex({ token: 1 }, { unique: true }),
+    db.collection('session').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    db.collection('verification').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
   ]);
 }

@@ -11,6 +11,7 @@ import { loadCustomDishes, saveCustomDishes, newDishId } from './data/customDish
 import { buildCustomRecipe, ALLERGENS, DONT_EAT } from '@thali/engine';
 import { esc, MEAL_LABELS } from './ui/renderers.ts';
 import { byId as $, reducedMotion } from './ui/dom.ts';
+import { mountAccountMenu } from './ui/accountMenu.ts';
 import type { CustomDish, Diet, MealType, Recipe } from '@thali/engine';
 
 const DIET_LABELS: Record<string, string> = { vegan: 'Vegan', veg: 'Veg', eggetarian: 'Veg + egg', 'non-veg': 'Non-veg' };
@@ -211,6 +212,7 @@ async function boot() {
   form.addEventListener('input', () => { $('form-error').textContent = ''; renderGuess(); });
   $<HTMLButtonElement>('cancel-edit').addEventListener('click', resetForm);
   $('new-dish').addEventListener('click', focusNewDish);
+  void mountAccountMenu($('account'));
   $('mine-list').addEventListener('click', onListClick);
   $('toast').addEventListener('click', onToastClick);
   renderGuess();

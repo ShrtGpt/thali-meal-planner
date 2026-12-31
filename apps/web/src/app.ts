@@ -13,6 +13,7 @@ import {
 import { loadLibrary } from './data/library.ts';
 import * as ui from './ui/renderers.ts';
 import { byId as $, reducedMotion } from './ui/dom.ts';
+import { mountAccountMenu } from './ui/accountMenu.ts';
 import type { Library } from './data/library.ts';
 import type { CookMode, Diet, Plan, Prefs, Side, SlotId, ProteinStatus } from '@thali/engine';
 
@@ -610,6 +611,7 @@ function wire() {
 
 async function boot() {
   wire();
+  void mountAccountMenu($('account')); // independent of the plan; never blocks it
   try {
     state.library = await loadLibrary();
   } catch (err) {

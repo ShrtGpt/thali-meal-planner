@@ -63,11 +63,18 @@ a { color: inherit; }
   .meals { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
   body { padding-bottom: 120px; }
 }
-@media (max-width: 479px) {
+/* Top-bar labels give way as the screen narrows, so the bar never overflows. */
+@media (max-width: 767px) {
+  .hide-md { display: none; }
+}
+@media (max-width: 559px) {
   .hide-sm { display: none; }
 }
-@media (max-width: 419px) {
+@media (max-width: 479px) {
   .hide-xs { display: none; }
+}
+@media (max-width: 379px) {
+  .appbar .logo span { display: none; }
 }
 
 /* ---------- My meals page ---------- */
